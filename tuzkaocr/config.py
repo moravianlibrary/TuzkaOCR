@@ -94,6 +94,8 @@ class Config:
 
     max_upload_mb:      int = field(default_factory=lambda: _env("MAX_UPLOAD_MB",      256))
     max_image_pixels:   int = field(default_factory=lambda: _env("MAX_IMAGE_PIXELS",   300_000_000))
+    max_pdf_pages:      int = field(default_factory=lambda: _env("MAX_PDF_PAGES",      1000))
+    pdf_dpi:            int = field(default_factory=lambda: _env("PDF_DPI",            300))
     max_queue:          int = field(default_factory=lambda: _env("MAX_QUEUE",          16))
 
     api_keys_file:      str = field(default_factory=lambda: _env("API_KEYS_FILE",      ""))
@@ -123,6 +125,8 @@ class Config:
         _pos_int("max_queue",         self.max_queue)
         _pos_int("max_upload_mb",     self.max_upload_mb)
         _pos_int("max_image_pixels",  self.max_image_pixels)
+        _pos_int("max_pdf_pages",     self.max_pdf_pages)
+        _pos_int("pdf_dpi",           self.pdf_dpi)
         _pos_int("max_job_age_hours", self.max_job_age_hours)
         _pos_int("orientation_recheck_chars", self.orientation_recheck_chars)
         _pos_int("contrast_ink", self.contrast_ink, allow_zero=True)

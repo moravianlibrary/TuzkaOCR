@@ -365,7 +365,7 @@ def _plan_hyphenation(block: dict) -> tuple[dict, dict]:
             continue
         height = max(1, current["height"])
         gap = following["vpos"] - current["vpos"]
-        if not 0.5 * height <= gap <= 3.0 * height:
+        if not 0.35 * height <= gap <= 3.0 * height:
             continue
         joined = head + ("-" if _keep_hyphen(head, tail) else "") + tail
         candidates[li] = (head, tail, joined)

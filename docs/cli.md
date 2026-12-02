@@ -4,8 +4,8 @@
 tuzkaocr <input> [options]
 ```
 
-`<input>` is an image file, or a directory when `--batch` is given. Recognized extensions
-in batch mode are `.jpg`, `.jpeg`, `.png`, `.tif`, and `.tiff`.
+`<input>` is an image or PDF file, or a directory when `--batch` is given. Recognized
+extensions in batch mode are `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, and `.pdf`.
 
 From a checkout without installing, use `python cli.py` in place of `tuzkaocr`.
 
@@ -24,7 +24,8 @@ tuzkaocr app [--port N] [--no-browser]
 ```
 
 Starts a small web server on `127.0.0.1` and opens it in the default browser: browse
-folders, tick pages, choose the document type and the formats (plain text, ALTO), read, and
+folders, tick pages, choose the document type and the formats (plain text, ALTO, searchable
+PDF), read, and
 view each scan next to its text. It is the [beginners' route](beginners.md#step-3-start-the-app)
 and needs no options.
 
@@ -45,6 +46,11 @@ and needs no options.
   `description`. Packs are read when the app starts.
 - It reads the same environment variables as the CLI. Progress is printed to the terminal
   as `[i/total] name time ETA`.
+
+PDF files can be selected in the app. Choosing **Searchable PDF** keeps the original PDF and
+adds a searchable text layer. For every PDF input the app also saves the combined text, which
+its preview shows. While a PDF is read the progress bar names the page in progress, and
+**Stop** takes effect after that page without saving a partial result for the file.
 
 ## Single page
 
@@ -92,8 +98,27 @@ and needs no options.
     appended. Both outputs come from a single OCR pass.
 
 When `--out` is omitted, the output is written next to the input image with the suffix
-replaced: `page.jpg` becomes `page.alto.xml`, `page.page.xml`, `page.txt`, or ALTO and text with
-`multi`.
+replaced: `page.jpg` becomes `page.alto.xml`, `page.page.xml`, `page.txt`, `page.pdf`, or ALTO
+and text with `multi`. For a PDF input with `--format pdf`, if the derived PDF name would be
+the input itself, the result is written as `<name>.ocr.pdf` instead, for example
+`scan.pdf` becomes `scan.ocr.pdf`.
+
+### Searchable PDF and PDF input
+
+```bash
+tuzkaocr scan.jpg --format pdf
+tuzkaocr scan.pdf --format pdf --pdf-dpi 300
+tuzkaocr scan.pdf --format txt
+tuzkaocr scan.pdf --format alto
+```
+
+PDF input is OCR'd page by page. `pdf` overlays invisible searchable text on the original
+pages. `txt` combines page text with form-feed separators. `alto` and `page` create one file
+per page, for example `scan_p0001.alto.xml`; `multi` creates per-page ALTO and one combined
+text file. Existing text in a PDF is ignored for OCR. The default rendering resolution is
+`TUZKAOCR_PDF_DPI` (300); use `--pdf-dpi` to override it. A PDF over the configured page limit
+is rejected. With no `--out`, `scan.pdf --format pdf` writes `scan.ocr.pdf` so the source is
+preserved. An explicit `--out` equal to the input PDF is refused; choose a different path.
 
 ## Choosing a domain
 
@@ -143,10 +168,11 @@ Outputs are named after each input's stem. Budget about **1.3 GiB per worker** (
 
 | Option | Default | Effect |
 |---|---|---|
-| `--out` | *derived from input* | Output file for a single image; a stem when `--format multi` |
+| `--out` | *derived from input* | Output file for a single input; a stem when `--format multi`; an explicit path equal to a PDF input is refused |
 | `--out-dir` | `results` | Output directory in batch mode |
-| `--format` | `alto` | `alto`, `page` (PAGE XML), `txt`, or `multi` (ALTO and text) |
-| `--batch` | off | Treat the input as a directory of images |
+| `--format` | `alto` | `alto`, `page` (PAGE XML), `pdf` (searchable PDF), `txt`, or `multi` (ALTO and text) |
+| `--pdf-dpi` | `TUZKAOCR_PDF_DPI` or `300` | Render PDF pages at this resolution |
+| `--batch` | off | Treat the input as a directory of images and PDFs |
 
 ### ALTO output
 

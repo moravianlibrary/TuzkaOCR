@@ -19,13 +19,26 @@ def _init_worker(cfg_kwargs: dict) -> None:
 
 
 def _process_one(args_tuple) -> tuple[str, float, str | None, dict | None]:
-    img_path, out_path, fmt = args_tuple
+    img_path, out_path, fmt, pdf_dpi, max_pdf_pages, max_image_pixels = args_tuple
     t0 = time.time()
     try:
-        _, metadata = _pool_processor.process_file(
-            img_path, out_path=out_path, fmt=fmt, with_meta=True,
+        from tuzkaocr.pdf.document import is_pdf_path, process_document
+
+        if fmt != "pdf" and not is_pdf_path(img_path):
+            _, metadata = _pool_processor.process_file(
+                img_path, out_path=out_path, fmt=fmt, with_meta=True,
+            )
+            return str(img_path), time.time() - t0, None, metadata
+
+        result = process_document(
+            img_path, _pool_processor, fmt, output_path=out_path,
+            pdf_dpi=pdf_dpi, max_pdf_pages=max_pdf_pages,
+            max_image_pixels=max_image_pixels,
+            progress=_page_progress(Path(img_path).name) if is_pdf_path(img_path) else None,
+            return_content=False,
+            rename_on_collision=True,
         )
-        return str(img_path), time.time() - t0, None, metadata
+        return str(img_path), time.time() - t0, None, result.metadata
     except Exception as exc:
         return str(img_path), time.time() - t0, str(exc), None
 
@@ -39,24 +52,40 @@ def _orientation_summary(metadata: dict) -> str:
             f"{recheck_text}")
 
 
+def _eta_clock(seconds: float) -> str:
+    seconds = max(0, int(round(seconds)))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def _page_progress(name: str):
+    def progress(index, total, page_number, elapsed):
+        eta = elapsed / max(1, index) * (total - index)
+        print(f"[{index}/{total}] {name} page {page_number} ETA {_eta_clock(eta)}", flush=True)
+    return progress
+
+
 def main() -> None:
     if sys.argv[1:2] == ["app"]:
         from tuzkaocr.app.server import main as app_main
         app_main(sys.argv[2:])
         return
     p = argparse.ArgumentParser(
-        description="tuzkaocr — OCR pipeline for scanned page and document images",
+        description="tuzkaocr — OCR pipeline for scanned pages and PDFs",
         epilog="Run 'tuzkaocr app' to choose folders and read pages in your web browser instead.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("input", nargs="?", help="Image file or directory (with --batch)")
-    p.add_argument("--out",      default=None,    help="Output file path (single image)")
+    p.add_argument("input", nargs="?", help="Image or PDF file, or directory (with --batch)")
+    p.add_argument("--out",      default=None,    help="Output file path (single input)")
     p.add_argument("--out-dir",  default="results", help="Output directory (batch mode)")
-    p.add_argument("--format",   choices=["alto", "page", "txt", "multi"], default="alto",
+    p.add_argument("--format",   choices=["alto", "page", "txt", "multi", "pdf"], default="alto",
                    help="Output format: alto (ALTO XML), page (PAGE XML), txt (plain text), "
-                        "or multi (ALTO and text)")
-    p.add_argument("--batch",    action="store_true", help="Process all images in a directory")
+                        "multi (ALTO and text), or pdf (searchable PDF)")
+    p.add_argument("--batch",    action="store_true", help="Process all supported files in a directory")
     p.add_argument("--workers",  type=int, default=2, help="Parallel page workers (batch)")
+    p.add_argument("--pdf-dpi", type=int, default=None,
+                   help="Render PDF pages at this DPI; defaults to TUZKAOCR_PDF_DPI or 300")
 
     p.add_argument("--domain", default="default",
                    help="Preset model pair; --layout-model/--ocr-model override individual slots")
@@ -135,6 +164,7 @@ def main() -> None:
     from tuzkaocr.config import Config
     from tuzkaocr.domains import (DomainPackError, DomainRegistry, build_domain_config,
                                   retired_domain_message, validate_registry_packs)
+    from tuzkaocr.pdf.document import is_pdf_path, process_document
 
     _base = Config()
     try:
@@ -220,6 +250,10 @@ def main() -> None:
     cfg = build_domain_config(
         _base, domain, explicit_overrides=overrides,
     )
+    if args.pdf_dpi is not None:
+        if args.pdf_dpi <= 0:
+            p.error("--pdf-dpi must be positive")
+        cfg.pdf_dpi = args.pdf_dpi
     cfg_kwargs = dataclasses.asdict(cfg)
     domain_display = domain.name if domain.pack else (
         "default" if args.domain in ("default", "", None) else domain.name
@@ -237,7 +271,7 @@ def main() -> None:
         processor = PageProcessor(cfg)
 
         img_path = Path(args.input)
-        suffix_map = {"alto": ".alto.xml", "page": ".page.xml", "txt": ".txt", "multi": ""}
+        suffix_map = {"alto": ".alto.xml", "page": ".page.xml", "txt": ".txt", "multi": "", "pdf": ".pdf"}
         if args.format == "multi":
             out_path = Path(args.out) if args.out else img_path.with_suffix("")
         else:
@@ -245,61 +279,88 @@ def main() -> None:
 
         t0 = time.time()
         if (args.ndk_warn and args.physical_img_nr is None
+                and not is_pdf_path(img_path)
                 and physical_page_number(img_path.name) is None):
             print(f"note: no page number in {img_path.name!r}; PHYSICAL_IMG_NR falls back to "
                   "1 — pass --physical-img-nr to record the page's place in the volume",
                   file=sys.stderr, flush=True)
 
-        result, metadata = processor.process_file(
-            img_path, out_path=out_path, fmt=args.format, with_meta=True,
-            source_identifier=args.source_identifier,
-            physical_img_nr=args.physical_img_nr,
-        )
-        elapsed = time.time() - t0
+        if args.format != "pdf" and not is_pdf_path(img_path):
+            result, metadata = processor.process_file(
+                img_path, out_path=out_path, fmt=args.format, with_meta=True,
+                source_identifier=args.source_identifier,
+                physical_img_nr=args.physical_img_nr,
+            )
+            elapsed = time.time() - t0
 
-        if args.format == "multi":
-            n_lines = result["txt"].count("\n")
-            n_strings = result["alto"].count("<String ")
-            print(f"Done in {elapsed:.1f}s — {n_strings} words, {n_lines} lines → "
-                  f"{out_path}.alto.xml, {out_path}.txt; "
-                  f"{_orientation_summary(metadata)} domain={domain_display}", flush=True)
-        elif args.format == "page":
-            n_words = result.count("<Word ")
-            print(f"Done in {elapsed:.1f}s — {n_words} words → {out_path}; "
-                  f"{_orientation_summary(metadata)} domain={domain_display}", flush=True)
-        elif args.format == "txt":
-            n_lines = result.count("\n")
-            print(f"Done in {elapsed:.1f}s — {n_lines} lines → {out_path}; "
-                  f"{_orientation_summary(metadata)} domain={domain_display}", flush=True)
-        else:
-            n_strings = result.count("<String ")
-            print(f"Done in {elapsed:.1f}s — {n_strings} words → {out_path}; "
-                  f"{_orientation_summary(metadata)} domain={domain_display}", flush=True)
+            if args.format == "multi":
+                n_lines = result["txt"].count("\n")
+                n_strings = result["alto"].count("<String ")
+                print(f"Done in {elapsed:.1f}s — {n_strings} words, {n_lines} lines → "
+                      f"{out_path}.alto.xml, {out_path}.txt; "
+                      f"{_orientation_summary(metadata)} domain={domain_display}", flush=True)
+            elif args.format == "page":
+                n_words = result.count("<Word ")
+                print(f"Done in {elapsed:.1f}s — {n_words} words → {out_path}; "
+                      f"{_orientation_summary(metadata)} domain={domain_display}", flush=True)
+            elif args.format == "txt":
+                n_lines = result.count("\n")
+                print(f"Done in {elapsed:.1f}s — {n_lines} lines → {out_path}; "
+                      f"{_orientation_summary(metadata)} domain={domain_display}", flush=True)
+            else:
+                n_strings = result.count("<String ")
+                print(f"Done in {elapsed:.1f}s — {n_strings} words → {out_path}; "
+                      f"{_orientation_summary(metadata)} domain={domain_display}", flush=True)
+            return
+
+        try:
+            result = process_document(
+                img_path, processor, args.format, output_path=out_path,
+                pdf_dpi=cfg.pdf_dpi, max_pdf_pages=cfg.max_pdf_pages,
+                max_image_pixels=cfg.max_image_pixels,
+                progress=_page_progress(img_path.name) if is_pdf_path(img_path) else None,
+                process_options={
+                    "source_identifier": args.source_identifier,
+                    "physical_img_nr": args.physical_img_nr,
+                },
+                return_content=False,
+                rename_on_collision=args.out is None,
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"error: {exc}", file=sys.stderr, flush=True)
+            raise SystemExit(2)
+        metadata = result.metadata
+        elapsed = time.time() - t0
+        names = ", ".join(str(path) for path in result.outputs.values())
+        print(f"Done in {elapsed:.1f}s — {metadata.get('n_lines', 0)} lines → {names}; "
+              f"{_orientation_summary(metadata)} domain={domain_display}", flush=True)
 
     else:
         in_dir  = Path(args.input)
         out_dir = Path(args.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        exts = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
+        exts = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".pdf"}
         images = sorted(p for p in in_dir.iterdir() if p.suffix.lower() in exts)
         if not images:
-            print(f"No images found in {in_dir}", file=sys.stderr)
+            print(f"No supported inputs found in {in_dir}", file=sys.stderr)
             sys.exit(1)
 
-        unnumbered = ([p.name for p in images if physical_page_number(p.name) is None]
+        unnumbered = ([p.name for p in images
+                       if not is_pdf_path(p) and physical_page_number(p.name) is None]
                       if args.ndk_warn else [])
         if unnumbered:
-            print(f"note: {len(unnumbered)} of {len(images)} filenames carry no page number "
+            print(f"note: {len(unnumbered)} of {len(images)} image filenames carry no page number "
                   f"(e.g. {unnumbered[0]!r}); their PHYSICAL_IMG_NR falls back to 1",
                   file=sys.stderr, flush=True)
 
-        print(f"Processing {len(images)} images with {args.workers} worker(s)...", flush=True)
+        print(f"Processing {len(images)} input(s) with {args.workers} worker(s)...", flush=True)
 
-        suffix_map = {"alto": ".alto.xml", "page": ".page.xml", "txt": ".txt", "multi": ""}
+        suffix_map = {"alto": ".alto.xml", "page": ".page.xml", "txt": ".txt", "multi": "", "pdf": ".pdf"}
         suffix = suffix_map[args.format]
         tasks = [
-            (str(img), str(out_dir / (img.stem + suffix)), args.format)
+            (str(img), str(out_dir / (img.stem + suffix)), args.format,
+             cfg.pdf_dpi, cfg.max_pdf_pages, cfg.max_image_pixels)
             for img in images
         ]
 
@@ -329,7 +390,7 @@ def main() -> None:
 
         total = time.time() - t0
         print(f"\nDone: {done - errors}/{len(images)} OK, {errors} errors, "
-              f"total {total:.1f}s ({total/max(1,len(images)):.1f}s/page)", flush=True)
+              f"total {total:.1f}s ({total/max(1,len(images)):.1f}s/input)", flush=True)
 
 
 if __name__ == "__main__":

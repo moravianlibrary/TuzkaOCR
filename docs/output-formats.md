@@ -1,7 +1,7 @@
 # Output formats
 
-Four formats, chosen with `--format` on the CLI or the `fmt` field on the API: `alto`,
-`page`, `txt`, and `multi`.
+Five formats, chosen with `--format` on the CLI or the `fmt` field on the API: `alto`,
+`page`, `pdf`, `txt`, and `multi`.
 
 ## Plain text
 
@@ -9,6 +9,34 @@ One line of recognized text per detected line, in reading order, UTF-8 encoded. 
 coordinates, no confidence, no structure. Blocks are separated by a blank line.
 
 Hyphenated words keep their hyphen and line break.
+
+For PDF input, `txt` combines every page in one file and separates pages with a form feed
+(`\f`).
+
+## Searchable PDF
+
+Choose `--format pdf` for an image or PDF input. The result has the page image as its visible
+layer and an invisible text layer positioned from the OCR word boxes. Search and text
+extraction use that text layer; it does not change how the page looks. For JPEG input the
+original JPEG bytes are embedded unchanged, unless the file carries an EXIF orientation that
+rotates or mirrors it; such a JPEG is turned upright and re-encoded. Other image formats are
+encoded as JPEG at quality 90. Page size follows image DPI when available and otherwise uses 300 DPI.
+
+For PDF input, TuzkaOCR keeps the original PDF pages, their image quality and page geometry,
+then adds the new text as a form overlay. Existing PDF text is ignored during OCR. Existing
+invisible text objects are removed before the new layer is added so an old OCR layer does not
+duplicate search results. Visible vector text remains part of the original page. The
+`TUZKAOCR_MAX_PDF_PAGES` and `TUZKAOCR_PDF_DPI` settings are described in
+[Configuration](configuration.md#pdf-input).
+
+ALTO and PAGE output from a PDF is written once per page as `<stem>_p0001.alto.xml` or
+`<stem>_p0001.page.xml`, with four-digit, one-based page numbers. `multi` writes one ALTO file
+per page and one combined `<stem>.txt` with form-feed page separators. `txt` alone writes only
+the combined text file.
+
+Line-end hyphenated words are joined in the searchable layer. TuzkaOCR uses ALTO
+`SUBS_CONTENT` when it is present and joins the two fragments as a fallback when it is not.
+The visible PDF page is unchanged.
 
 ## ALTO XML
 

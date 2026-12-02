@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable, Literal, Optional
 
 
-_FMT_EXT = {"alto": ".xml", "txt": ".txt"}
+_FMT_EXT = {"alto": ".xml", "page": ".page.xml", "txt": ".txt", "pdf": ".pdf"}
 
 
 @dataclass
@@ -142,7 +142,10 @@ class JobStore:
                     paths.append(p)
             else:
                 p = self._results_dir / f"{job_id}{result_ext}"
-                p.write_text(result, encoding="utf-8")
+                if isinstance(result, bytes):
+                    p.write_bytes(result)
+                else:
+                    p.write_text(result, encoding="utf-8")
                 paths.append(p)
             if not self._finish(job_id, status="done", paths=paths, meta=meta):
                 for path in paths:
@@ -181,7 +184,7 @@ class JobStore:
         if target_ext:
             p = self._results_dir / f"{job_id}{target_ext}"
             return p if p.exists() else None
-        for ext in (".xml", ".page.xml", ".txt"):
+        for ext in (".pdf", ".xml", ".page.xml", ".txt"):
             p = self._results_dir / f"{job_id}{ext}"
             if p.exists():
                 return p
@@ -229,7 +232,7 @@ class JobStore:
         cutoff_ts = time.time() - self._max_age.total_seconds()
         removed = 0
         for p in self._results_dir.iterdir():
-            if p.suffix not in (".xml", ".txt"):
+            if p.suffix not in (".xml", ".txt", ".pdf"):
                 continue
             try:
                 if p.stat().st_mtime < cutoff_ts:

@@ -1,8 +1,8 @@
 # TuzkaOCR
 
 Lightweight OCR for scanned pages, optimized for CPU. TuzkaOCR detects the page layout and
-text lines, recognizes each line, and returns ALTO XML or PAGE XML with word coordinates, or
-plain text. It needs about 13 MB of models per domain and no GPU.
+text lines, recognizes each line, and returns ALTO XML or PAGE XML with word coordinates,
+plain text, or searchable PDFs. It needs about 13 MB of models per domain and no GPU.
 
 **Documentation: https://moravianlibrary.github.io/TuzkaOCR/** (sources in [`docs/`](docs/))
 
@@ -38,6 +38,7 @@ pip install .
 tuzkaocr page.jpg --out page.alto.xml
 tuzkaocr letter.jpg --domain handwritten --format txt --out letter.txt
 tuzkaocr scans/ --batch --format multi --out-dir results/
+tuzkaocr scan.pdf --format pdf --out scan-searchable.pdf
 ```
 
 Python 3.11–3.14 on Linux, Windows or Apple Silicon macOS. On Intel Macs, use Docker.

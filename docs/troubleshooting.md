@@ -130,6 +130,16 @@
     The image could not be decoded or exceeds `TUZKAOCR_MAX_IMAGE_PIXELS` (default 300
     megapixels). The message is in the status response's `error` field.
 
+??? failure "The PDF is encrypted, unreadable, or rejected for having too many pages"
+    TuzkaOCR cannot open PDFs that need a password to open. PDFs that only restrict
+    printing or copying are fine. Save an unencrypted copy, repair the
+    file if it is damaged, or raise `TUZKAOCR_MAX_PDF_PAGES` if the document exceeds the
+    configured page limit. For a PDF upload, the API supports only `fmt=pdf` and `fmt=txt`.
+
+??? failure "macOS Preview lets me select text in an image-only PDF"
+    Preview's **Live Text** can recognize words visually without a PDF text layer. Use
+    **Cmd+F** to check whether TuzkaOCR's searchable text layer is present.
+
 ??? failure "404 from `status` for a job that definitely existed"
     The job aged out (`TUZKAOCR_MAX_JOB_AGE_HOURS`) or the server restarted. The **result**
     endpoint may still serve the file.

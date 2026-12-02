@@ -2,8 +2,8 @@
 
 Lightweight OCR pipeline for scanned page and document images, optimized for CPU inference.
 It detects page layout and text lines, runs line-level recognition, maps recognized words
-back to source-image coordinates, and returns ALTO XML or PAGE XML with word bounding boxes, or
-plain text.
+back to source-image coordinates, and returns ALTO XML or PAGE XML with word bounding boxes,
+plain text, or searchable PDFs.
 
 Around 13 MB of model artifacts per domain, no GPU required, and it runs anywhere ONNX
 Runtime runs.
@@ -16,6 +16,7 @@ Runtime runs.
 - ALTO XML output with page, block, line, and word coordinates, plus explicit model
   provenance.
 - PAGE XML output with line baselines and polygons, for Transkribus, eScriptorium and OCR-D.
+- Searchable PDF output with an invisible text layer; PDF input keeps the original pages.
 - A point-and-click browser app (`tuzkaocr app`) for people who do not use a terminal.
 - A command-line tool for single pages and batch directories.
 - A FastAPI service with asynchronous job processing, and CPU and GPU container images.
@@ -28,7 +29,7 @@ Runtime runs.
 3. Extract perspective-corrected line crops.
 4. For handwritten pages, read all line styles first, then recognize each line
    with the page-level style. Other domains recognize each line directly.
-5. Assemble ALTO XML, PAGE XML or plain text.
+5. Assemble ALTO XML, PAGE XML, plain text, or a searchable PDF.
 
 ## Quickstart
 
@@ -38,6 +39,7 @@ cd TuzkaOCR
 python3 -m venv .venv && source .venv/bin/activate
 pip install .
 tuzkaocr page.jpg --format txt --out page.txt
+tuzkaocr scan.pdf --format pdf --out scan-searchable.pdf
 ```
 
 !!! tip "New to the command line?"

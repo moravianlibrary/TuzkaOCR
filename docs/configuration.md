@@ -74,6 +74,16 @@ near `PAGE_WORKERS × LINE_WORKERS × OCR_THREADS`, so do not oversubscribe a sm
 `CROP_ENDPOINT_EXT` and `COLUMN_SPLIT` are set by the domain (`0.3` and `true` for
 `handwritten`), so the environment value only affects printed pages.
 
+## PDF input
+
+| Variable | Default | Effect |
+|---|---|---|
+| `TUZKAOCR_MAX_PDF_PAGES` | `1000` | Reject PDFs with more pages |
+| `TUZKAOCR_PDF_DPI` | `300` | Rendering resolution for PDF pages that are not a single full-page image; the CLI `--pdf-dpi` flag overrides it |
+
+The rendered page must also stay within `TUZKAOCR_MAX_IMAGE_PIXELS`. A single full-page image
+is read at its native resolution when possible. PDF text is never used as OCR input.
+
 ### Contrast normalisation
 
 Helps with pale carbon copies and faint typewriting. Normalisation stretches the darkest ink

@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 STATIC = Path(__file__).resolve().parent / "static"
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".pdf"}
 RESULTS_DIRNAME = "TuzkaOCR"
 BUILTIN_MATERIALS = ("print", "handwritten", "kramarky")
 
@@ -125,13 +125,27 @@ def output_dir_for(folder: Path, custom: str | None = None) -> Path:
     return preferred if _writable(preferred) else fallback_results_dir(folder)
 
 
-def _done_stems(out_dir: Path) -> set[str]:
+def _done_stems(out_dir: Path, source_dir: Path | None = None) -> set[str]:
     stems: set[str] = set()
+    same_folder = source_dir is not None and out_dir.resolve() == source_dir.resolve()
+    source_pdfs = set()
+    if same_folder:
+        try:
+            source_pdfs = {entry.name for entry in source_dir.iterdir()
+                           if entry.is_file() and entry.suffix.lower() == ".pdf"}
+        except OSError:
+            pass
     try:
         for name in os.listdir(out_dir):
-            for suffix in (".alto.xml", ".txt"):
+            for suffix in (".alto.xml", ".txt", ".pdf"):
                 if name.endswith(suffix):
+                    if suffix == ".pdf" and name in source_pdfs and not name.endswith(".ocr.pdf"):
+                        break
+                    if suffix == ".pdf" and name.endswith(".ocr.pdf"):
+                        stems.add(name[:-len(".ocr.pdf")])
+                        break
                     stems.add(name[: -len(suffix)])
+                    break
     except OSError:
         pass
     return stems
@@ -160,7 +174,7 @@ def list_folder(path: Path, custom_output: str | None = None) -> dict:
     dirs.sort(key=key)
     images.sort(key=key)
     out_dir = output_dir_for(resolved, custom_output)
-    done = _done_stems(out_dir)
+    done = _done_stems(out_dir, resolved)
     for image in images:
         image["done"] = Path(image["name"]).stem in done
     crumbs = []
@@ -209,13 +223,18 @@ class ThumbCache:
             if key in self.items:
                 self.items.move_to_end(key)
                 return self.items[key]
-        data = np.fromfile(path, dtype=np.uint8)
-        flag = cv2.IMREAD_REDUCED_COLOR_8 if size <= 200 else cv2.IMREAD_COLOR
-        img = cv2.imdecode(data, flag)
-        if img is None:
-            img = cv2.imdecode(data, cv2.IMREAD_COLOR)
-        if img is None:
-            raise ValueError("cannot decode image")
+        from tuzkaocr.pdf.document import is_pdf_path
+        if is_pdf_path(path):
+            from tuzkaocr.pdf.reader import render_pdf_thumbnail
+            img = render_pdf_thumbnail(path, size)
+        else:
+            encoded = np.fromfile(path, dtype=np.uint8)
+            flag = cv2.IMREAD_REDUCED_COLOR_8 if size <= 200 else cv2.IMREAD_COLOR
+            img = cv2.imdecode(encoded, flag)
+            if img is None:
+                img = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+            if img is None:
+                raise ValueError("cannot decode image")
         h, w = img.shape[:2]
         scale = min(1.0, size / max(h, w))
         if scale < 1.0:
@@ -250,6 +269,10 @@ def read_result_text(image: Path, out_dir: Path) -> str | None:
     return None
 
 
+class _JobStopped(Exception):
+    pass
+
+
 @dataclasses.dataclass
 class Job:
     folder: str
@@ -262,6 +285,8 @@ class Job:
     current: str | None = None
     started: float = dataclasses.field(default_factory=time.time)
     page_started: float | None = None
+    doc_page: int = 0
+    doc_pages: int = 0
     finished: float | None = None
     durations: list[float] = dataclasses.field(default_factory=list)
     results: dict[str, dict] = dataclasses.field(default_factory=dict)
@@ -273,17 +298,25 @@ class Job:
         done = len(results)
         remaining = len(self.files) - done
         eta = None
-        if self.durations and self.state == "running":
-            per_page = sum(self.durations[-8:]) / len(self.durations[-8:])
+        doc_page, doc_pages, page_started = self.doc_page, self.doc_pages, self.page_started
+        per_page = (sum(self.durations[-8:]) / len(self.durations[-8:])
+                    if self.durations else None)
+        if self.state == "running" and doc_page and page_started is not None:
+            if per_page is not None or remaining <= 1:
+                spent = time.time() - page_started
+                eta = spent / doc_page * (doc_pages - doc_page)
+                eta += (per_page or 0.0) * max(0, remaining - 1)
+        elif per_page is not None and self.state == "running":
             eta = per_page * remaining
-            if self.page_started is not None:
-                eta = max(0.0, eta - (time.time() - self.page_started))
+            if page_started is not None:
+                eta = max(0.0, eta - (time.time() - page_started))
         return {
             "folder": self.folder, "output": self.output, "material": self.material,
             "formats": self.formats, "files": self.files, "state": self.state,
             "total": len(self.files),
             "done": done, "failed": sum(1 for r in results.values() if not r["ok"]),
             "current": self.current, "eta": eta, "results": results,
+            "doc_page": doc_page, "doc_pages": doc_pages,
             "elapsed": (self.finished or time.time()) - self.started, "message": self.message,
         }
 
@@ -340,7 +373,6 @@ class Engine:
         return job
 
     def _run(self, job: Job) -> None:
-        fmt = "multi" if set(job.formats) == {"txt", "alto"} else job.formats[0]
         folder, out_dir = Path(job.folder), Path(job.output)
         total = len(job.files)
         try:
@@ -355,20 +387,54 @@ class Engine:
         for i, name in enumerate(job.files, 1):
             if job.stop:
                 break
+            job.doc_page, job.doc_pages = 0, 0
             job.index, job.current, job.page_started = i, name, time.time()
             image = folder / name
             stem = Path(name).stem
-            target = out_dir / (stem if fmt == "multi" else
-                                stem + {"txt": ".txt", "alto": ".alto.xml"}[fmt])
             try:
-                result, meta = processor.process_file(image, out_path=target, fmt=fmt,
-                                                      with_meta=True)
-                text = result["txt"] if isinstance(result, dict) else (
-                    result if fmt == "txt" else None)
+                from tuzkaocr.pdf.document import is_pdf_path, process_document
+                formats = list(job.formats)
+                is_pdf = is_pdf_path(image)
+                if not is_pdf and "pdf" not in formats:
+                    fmt = "multi" if set(formats) == {"txt", "alto"} else formats[0]
+                    target = out_dir / (stem if fmt == "multi" else
+                                        stem + {"txt": ".txt", "alto": ".alto.xml"}[fmt])
+                    result, meta = processor.process_file(image, out_path=target, fmt=fmt,
+                                                          with_meta=True)
+                    text = result["txt"] if isinstance(result, dict) else (
+                        result if fmt == "txt" else None)
+                else:
+                    if is_pdf and "txt" not in formats:
+                        formats.append("txt")
+                    suffixes = {"txt": ".txt", "alto": ".alto.xml",
+                                "page": ".page.xml", "pdf": ".pdf"}
+                    target = (out_dir / (stem + suffixes[formats[0]]) if len(formats) == 1
+                              else out_dir / stem)
+
+                    def progress(index, pages, page_number, elapsed):
+                        job.doc_page, job.doc_pages = index, pages
+                        if job.stop and index < pages:
+                            raise _JobStopped()
+
+                    document = process_document(
+                        image, processor, formats, output_path=target,
+                        pdf_dpi=self.base.pdf_dpi,
+                        max_pdf_pages=self.base.max_pdf_pages,
+                        max_image_pixels=self.base.max_image_pixels,
+                        progress=progress if is_pdf else None,
+                        return_content=False,
+                        rename_on_collision=True,
+                    )
+                    meta = document.metadata
+                    text = next((path.read_text(encoding="utf-8")
+                                 for label, path in document.outputs.items()
+                                 if label.endswith(".txt")), None)
                 lines = meta.get("n_lines", 0) if meta else 0
                 job.results[name] = {"ok": True, "lines": lines,
                                      "empty": lines == 0 and not (text or "").strip()}
                 error = None
+            except _JobStopped:
+                break
             except Exception as exc:
                 error = str(exc) or exc.__class__.__name__
                 job.results[name] = {"ok": False, "error": error}
@@ -379,6 +445,7 @@ class Engine:
             status = f"ERROR {error}" if error else f"{spent:.1f}s"
             print(f"[{i}/{total}] {name} {status}  ETA {eta / 60:.1f}m", flush=True)
         job.current, job.page_started = None, None
+        job.doc_page, job.doc_pages = 0, 0
         job.finished = time.time()
         job.state = "stopped" if job.stop and len(job.results) < total else "done"
         print(f"{job.state.capitalize()}: {len(job.results)}/{total} page(s) in "
@@ -492,7 +559,7 @@ def make_handler(app: App):
                 if route == "start":
                     folder = Path(body["folder"])
                     files = [f for f in body.get("files", []) if isinstance(f, str)]
-                    formats = [f for f in body.get("formats", []) if f in ("txt", "alto")]
+                    formats = [f for f in body.get("formats", []) if f in ("txt", "alto", "pdf")]
                     material = body.get("material") or app.engine.default_material()
                     custom = body.get("output") or None
                     if custom is not None and (not isinstance(custom, str)

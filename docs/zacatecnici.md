@@ -110,8 +110,8 @@ Pokud se prohlížeč neotevře sám, najděte v terminálu řádek začínajíc
 
 1. **Najděte své skeny.** V levém panelu jsou zkratky *Domovská složka*, *Plocha*,
    *Dokumenty*, *Stažené soubory*, *Obrázky* a připojené USB disky. Složky otevíráte
-   kliknutím, přes cestu nahoře se vrátíte zpět. Aplikace zobrazuje jen obrázky, které
-   umí zpracovat: JPEG, PNG a TIFF.
+   kliknutím, přes cestu nahoře se vrátíte zpět. Aplikace zobrazuje obrázky, které umí
+   zpracovat (JPEG, PNG a TIFF), a soubory PDF.
 2. **Zaškrtněte stránky**, které chcete zpracovat, nebo klikněte na **Vybrat vše**.
    Kliknutím na záhlaví sloupce — *Název*, *Velikost*, *Stav* — podle něj seznam
    seřadíte.
@@ -126,17 +126,21 @@ Pokud se prohlížeč neotevře sám, najděte v terminálu řádek začínajíc
 
 4. **V části Uložit jako vyberte formát.** *Prostý text* je text ke čtení. *ALTO XML*
    navíc zaznamenává, kde přesně na stránce které slovo leží; ten potřebují digitální
-   knihovny a prohlížeče. Pokud si nejste jisti, nechte zaškrtnuté obojí.
+   knihovny a prohlížeče. *Prohledávatelné PDF* zachová původní stránku a přidá skrytou
+   textovou vrstvu. Pokud si nejste jisti, nechte zaškrtnutý text i ALTO.
 5. Klikněte na **Přečíst … stran**.
 
 Ukazatel průběhu zobrazuje, kolik je hotovo a kolik času zbývá. První stránka trvá déle,
 protože se aplikace teprve načítá. Mezitím můžete dál procházet složky. Tlačítko
-**Zastavit** nechá dokončit rozpracovanou stránku a pak zpracování zastaví. Pokud
+**Zastavit** nechá dokončit rozpracovanou stránku a pak zpracování zastaví. U PDF ukazatel
+zobrazuje i právě čtenou stranu dokumentu; zastavíte-li uprostřed PDF, pro tento soubor
+se nic neuloží. Pokud
 některou stránku nejde zpracovat, třeba kvůli poškozenému souboru, označí se stavem
 *Chyba* a ostatní se zpracují normálně.
 
 Po dokončení zobrazí **Zobrazit text** každý sken vedle rozpoznaného textu a **Otevřít
-složku** otevře složku s výsledky.
+složku** otevře složku s výsledky. U vstupního PDF aplikace uloží také společný text všech
+stran, aby jej mohla zobrazit v náhledu.
 
 !!! note "Na Macu: *Terminal would like to access files in your Documents folder*"
     macOS se u složek jako Dokumenty, Plocha nebo Stažené soubory jednou zeptá, zda smí

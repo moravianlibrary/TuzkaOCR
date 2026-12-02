@@ -664,7 +664,11 @@ class PageProcessor:
                      orientation: Optional[str] = None,
                      orientation_threshold: Optional[float] = None,
                      orientation_probe: Optional[str] = None,
-                     contrast: Optional[str] = None):
+                     contrast: Optional[str] = None,
+                     source_file: str | None = None,
+                     role_classifier: Optional[bool] = None,
+                     profile: Optional[str] = None,
+                     showthrough: Optional[bool] = None):
         img_path = Path(image_path)
         img = decode_image_path(img_path)
         orientation_mode = orientation if orientation is not None else self.config.orientation
@@ -673,10 +677,13 @@ class PageProcessor:
 
         result = self.process(img, page_id=img_path.stem, fmt=fmt,
                               with_meta=with_meta,
-                              source_file=img_path.name,
+                              role_classifier=role_classifier,
+                              source_file=source_file or img_path.name,
                               source_identifier=source_identifier,
+                              profile=profile,
                               dpi=read_image_dpi(img_path),
                               physical_img_nr=physical_img_nr,
+                              showthrough=showthrough,
                               orientation=orientation,
                               orientation_threshold=orientation_threshold,
                               orientation_probe=orientation_probe,

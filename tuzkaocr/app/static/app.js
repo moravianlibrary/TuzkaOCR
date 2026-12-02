@@ -39,6 +39,8 @@ const STRINGS = {
     formats: "Save as",
     fTxt: "Plain text",
     fAltoSub: "Text with the position of every word, for digital libraries",
+    fPdf: "Searchable PDF",
+    fPdfSub: "Original page with an invisible searchable text layer",
     output: "Results folder",
     outputFallback: "This folder is read-only, so the results go to your Documents folder.",
     start: n => n === 1 ? "Read 1 page" : `Read ${n} pages`,
@@ -51,7 +53,7 @@ const STRINGS = {
     selected: (n, total) => `${n} of ${total} selected`,
     readEarlier: n => `${n} read earlier`,
     folders: n => n === 1 ? "1 folder" : `${n} folders`,
-    scans: n => n === 1 ? "1 scan" : `${n} scans`,
+    scans: n => n === 1 ? "1 file" : `${n} files`,
     stLoading: "Preparing",
     stRunning: "Reading",
     stDone: "Finished",
@@ -59,6 +61,7 @@ const STRINGS = {
     stError: "Could not start",
     loadingDetail: "Loading the models. The first page takes a little longer.",
     etaUnknown: "Estimating the time left…",
+    docPage: (i, n) => `PDF page ${i} of ${n}`,
     etaLess: "Less than a minute left",
     eta: m => m === 1 ? "About 1 minute left" : `About ${m} minutes left`,
     stopping: "Stopping after this page…",
@@ -84,7 +87,7 @@ const STRINGS = {
     copied: "Copied",
     noText: "This page has no recognised text.",
     emptyTitle: "No scans in this folder",
-    emptyBody: "TuzkaOCR reads JPG, PNG and TIFF images. Open a folder that contains them.",
+    emptyBody: "TuzkaOCR reads JPG, PNG and TIFF images, and PDFs. Open a folder that contains them.",
     noAccessTitle: "This folder cannot be opened",
     noAccessBody: "Your account does not have permission to read it.",
     macPrivacyTitle: "macOS is blocking this folder",
@@ -133,6 +136,8 @@ const STRINGS = {
     formats: "Uložit jako",
     fTxt: "Prostý text",
     fAltoSub: "Text s polohou každého slova, pro digitální knihovny",
+    fPdf: "Prohledávatelné PDF",
+    fPdfSub: "Původní strana s neviditelnou prohledávatelnou textovou vrstvou",
     output: "Složka s výsledky",
     outputFallback: "Do této složky nelze zapisovat, výsledky se proto uloží do složky Dokumenty.",
     start: n => `Přečíst ${n} ${cs(n, "stranu", "strany", "stran")}`,
@@ -145,7 +150,7 @@ const STRINGS = {
     selected: (n, total) => `Vybráno ${n} z ${total}`,
     readEarlier: n => `Dříve přečteno: ${n}`,
     folders: n => `${n} ${cs(n, "složka", "složky", "složek")}`,
-    scans: n => `${n} ${cs(n, "sken", "skeny", "skenů")}`,
+    scans: n => `${n} ${cs(n, "soubor", "soubory", "souborů")}`,
     stLoading: "Připravuji",
     stRunning: "Čtu",
     stDone: "Hotovo",
@@ -153,6 +158,7 @@ const STRINGS = {
     stError: "Nepodařilo se spustit",
     loadingDetail: "Načítám modely. První strana trvá o něco déle.",
     etaUnknown: "Odhaduji zbývající čas…",
+    docPage: (i, n) => `Strana PDF ${i} z ${n}`,
     etaLess: "Zbývá méně než minuta",
     eta: m => `Zbývá asi ${m} ${cs(m, "minuta", "minuty", "minut")}`,
     stopping: "Zastavím po této straně…",
@@ -178,7 +184,7 @@ const STRINGS = {
     copied: "Zkopírováno",
     noText: "Na této straně nebyl rozpoznán žádný text.",
     emptyTitle: "V této složce nejsou žádné skeny",
-    emptyBody: "TuzkaOCR čte obrázky JPG, PNG a TIFF. Otevřete složku, ve které jsou.",
+    emptyBody: "TuzkaOCR čte obrázky JPG, PNG a TIFF i soubory PDF. Otevřete složku, ve které jsou.",
     noAccessTitle: "Tuto složku nelze otevřít",
     noAccessBody: "Váš účet k ní nemá oprávnění.",
     macPrivacyTitle: "macOS tuto složku blokuje",
@@ -651,7 +657,10 @@ function renderProgress() {
 
   let detail = "";
   if (job.state === "loading") detail = esc(t("loadingDetail"));
-  else if (job.state === "running") detail = esc(state.stopping ? t("stopping") : etaText(job.eta));
+  else if (job.state === "running") {
+    detail = esc(state.stopping ? t("stopping") : etaText(job.eta));
+    if (job.doc_pages > 1) detail = `${esc(t("docPage", job.doc_page, job.doc_pages))} · ${detail}`;
+  }
   else if (job.state === "done") detail = esc(t("doneDetail", job.done, duration(job.elapsed)));
   else if (job.state === "stopped") detail = esc(t("stoppedDetail", job.done, job.total));
   else if (job.state === "error") detail = esc(job.message || t("errGeneric"));

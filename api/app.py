@@ -207,7 +207,7 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     app = FastAPI(
         title="tuzkaocr",
-        description="OCR pipeline for scanned page and document images — ALTO XML or text output",
+        description="OCR pipeline for scanned pages and PDFs — ALTO XML, PAGE XML, searchable PDF, or text output",
         version=__version__,
         lifespan=lifespan,
     )

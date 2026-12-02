@@ -17,3 +17,12 @@ Suggested attribution:
 Model artifacts distributed in the tuzkaocr/models/ directory (bundled with
 the Python package) are not covered by the Apache License. See
 tuzkaocr/models/LICENSE for their separate license terms.
+
+Third-party software
+
+PDF input uses pypdfium2 (Apache-2.0 / BSD-3-Clause) and PDFium
+(BSD-3-Clause), including its bundled libraries. Their licence texts ship
+with the pypdfium2 package.
+
+Portions of this software are copyright © The FreeType Project
+(www.freetype.org). All rights reserved.

@@ -1,8 +1,8 @@
 # HTTP API
 
-The service accepts an image, processes it asynchronously, and serves the result as ALTO
-XML or plain text. Model selection is server-side: a client picks a *domain*, never a model
-file.
+The service accepts an image or PDF, processes it asynchronously, and serves ALTO XML, PAGE
+XML, plain text, or a searchable PDF. Model selection is server-side: a client picks a
+*domain*, never a model file.
 
 ## Starting the server
 
@@ -30,7 +30,7 @@ file.
 |---|---|---|
 | `GET` | `/healthz` | Liveness, core version, and whether valid custom packs are loaded; never authenticated |
 | `GET` | `/api/v1/version` | Core version and custom domain pack status |
-| `POST` | `/api/v1/process` | Submit an image, receive a job ID |
+| `POST` | `/api/v1/process` | Submit an image or PDF, receive a job ID |
 | `GET` | `/api/v1/status/{job_id}` | Job state, line count, mean confidence |
 | `GET` | `/api/v1/result/{job_id}` | Download the finished output |
 | `GET` | `/api/v1/models` | Configured and bundled models, including loaded custom domains |
@@ -43,9 +43,9 @@ Legacy-compatible aliases exist for older clients — see [below](#legacy-endpoi
 
 | Field | Type | Default | Values |
 |---|---|---|---|
-| `image` | file | *required* | JPEG, PNG, or TIFF |
+| `image` | file | *required* | JPEG, PNG, TIFF, or PDF |
 | `domain` | string | printed | `default`, `print`, a built-in domain, or a loaded pack name |
-| `fmt` | string | `alto` | `alto`, `page`, `txt`, `multi` |
+| `fmt` | string | `alto` | `alto`, `page`, `pdf`, `txt`, `multi` for image uploads; PDF uploads allow only `pdf` or `txt` |
 | `role_classifier` | bool | server default | `true` / `false` |
 | `alto_profile` | string | server default (`ndk`) | `ndk`, `basic` |
 | `orientation` | string | server default (`off`) | `off`, `auto` |
@@ -69,6 +69,16 @@ uses a pack marked as default, when present; `print` always selects the built-in
 
 `orientation` and `contrast` are explained in [Configuration](configuration.md#page-orientation),
 `showthrough` in [show-through](configuration.md#show-through).
+
+The service detects PDFs from their `%PDF-` signature, regardless of the uploaded filename.
+For a PDF upload, use `fmt=pdf` to keep the original document and add invisible searchable
+text, or `fmt=txt` for one combined text file with form-feed page separators. PDF uploads with
+`alto`, `page`, or `multi` are rejected with **400**. Encrypted, unreadable, or over-limit PDFs
+are rejected with **422** and a message; the page limit is `TUZKAOCR_MAX_PDF_PAGES`.
+
+```bash
+curl -F "image=@scan.pdf" -F "fmt=pdf" http://localhost:8000/api/v1/process
+```
 
 ## Polling and downloading
 
@@ -107,6 +117,10 @@ curl -o result.txt "http://localhost:8000/api/v1/result/$JOB"
 The result endpoint returns **202** while the job is still running, so you can poll it
 directly.
 
+For `fmt=pdf`, the result is returned as `application/pdf` with a `.pdf` download filename.
+The PDF retains the source pages and their image quality. The result endpoint returns
+`text/plain` for `txt` and `application/pdf` for `pdf`.
+
 ### Getting both formats
 
 With `fmt=multi` the server produces ALTO and text from one OCR pass, and `?which=`
@@ -126,11 +140,11 @@ curl -o result.txt      "http://localhost:8000/api/v1/result/$JOB?which=txt"
 |---|---|
 | `200` | Result returned |
 | `202` | Job accepted but still `queued` or `running` |
-| `400` | Unknown `fmt`, `alto_profile`, `which`, or an invalid `physical_img_nr` |
+| `400` | Unknown `fmt`, `alto_profile`, `which`, invalid `physical_img_nr`, or an unsupported PDF format |
 | `401` | Missing or invalid API key, when authentication is enabled |
 | `404` | Unknown job ID, or no result file for it |
 | `413` | Request body exceeds `TUZKAOCR_MAX_UPLOAD_MB` |
-| `422` | Unknown `domain`, the image could not be decoded, or it exceeds `TUZKAOCR_MAX_IMAGE_PIXELS` |
+| `422` | Unknown `domain`, image decode/pixel-limit error, or encrypted, unreadable, or over-limit PDF |
 | `500` | Processing failed for another reason; `error` carries the message |
 | `503` | Queue is full; a `Retry-After: 5` header is included |
 

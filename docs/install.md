@@ -19,6 +19,9 @@ exactly because they determine the OCR output; `numpy`, `scipy` and `pyyaml` fol
 Python version. `requirements.txt` pins the exact set the Docker image is built with,
 which installs on Python 3.11 to 3.13.
 
+The pinned dependencies include `pypdfium2` for reading and overlaying PDF files. Image-only
+OCR does not load PDFium.
+
 ### Platform support
 
 Linux, Windows, and Apple Silicon macOS are supported.

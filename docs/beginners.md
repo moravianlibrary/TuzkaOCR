@@ -107,8 +107,8 @@ If the browser does not open by itself, the terminal shows a line starting with
 
 1. **Find your scans.** Use the places on the left — *Home*, *Desktop*, *Documents*,
    *Downloads*, *Pictures*, and any USB drives — and click folders to open them. The path
-   at the top takes you back up. The app shows only images it can read: JPEG, PNG and
-   TIFF.
+   at the top takes you back up. The app shows images it can read (JPEG, PNG and TIFF) and
+   PDF files.
 2. **Tick the pages** you want to read, or click **Select all**. Click a column title —
    *Name*, *Size*, *Status* — to sort by it.
 3. **Choose the document type** on the right. This matters more than anything else:
@@ -121,16 +121,20 @@ If the browser does not open by itself, the terminal shows a line starting with
     | Czech kramářské tisky (broadside ballads), and nothing else | **Broadside ballads** |
 
 4. **Choose what to save.** *Plain text* is what you read; *ALTO XML* records where every
-   word sits on the page, which digital libraries and viewers need. Keep both if unsure.
+   word sits on the page, which digital libraries and viewers need. *Searchable PDF* keeps
+   the original page and adds a hidden text layer. Keep both text and ALTO if unsure.
 5. Press **Read … pages**.
 
 A bar shows the progress and the time left. The first page takes a little longer while the
 app loads. You can keep browsing meanwhile; **Stop** finishes the current page and stops.
+For a PDF the bar also shows which of its pages is being read; stopping in the middle of a
+PDF saves nothing for that file.
 A page that cannot be read — a damaged file, say — is marked *Failed* and the others carry
 on.
 
 When it finishes, **Show text** puts each scan next to its text, and **Open folder** shows
-the files.
+the files. For PDF input, the app also saves combined text so **Show text** can preview all
+pages.
 
 !!! note "On a Mac: *Terminal would like to access files in your Documents folder*"
     macOS asks once per folder such as Documents, Desktop or Downloads, naming the terminal

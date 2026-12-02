@@ -8,3 +8,4 @@ uvicorn[standard]==0.32.1
 python-multipart==0.0.17
 python-dotenv==1.0.1
 pyyaml==6.0.2
+pypdfium2==5.15.2

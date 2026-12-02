@@ -8,7 +8,7 @@ from typing import Optional
 
 import yaml
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Security, UploadFile, File
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.security.api_key import APIKeyHeader
 
 from tuzkaocr import _models
@@ -21,8 +21,10 @@ from tuzkaocr.images import (
     read_image_dpi,
 )
 from tuzkaocr.jobs import JobInputError, JobStoreFull
+from tuzkaocr.pdf.document import is_pdf_path, process_document
+from tuzkaocr.pdf.reader import PdfReadError, pdf_page_count
 
-ALLOWED_FMTS = {"alto", "page", "txt", "multi"}
+ALLOWED_FMTS = {"alto", "page", "txt", "multi", "pdf"}
 ALLOWED_ALTO_PROFILES = {"ndk", "basic"}
 ALLOWED_WHICH = {"alto", "txt"}
 SPOOL_PREFIX = "tuzkaocr-upload-"
@@ -241,33 +243,76 @@ def _submit(request: Request, spool_path: Path, page_id: str,
     max_image_pixels = request.app.state.config.max_image_pixels
     processor = cache.get(domain=domain)
 
+    is_pdf = is_pdf_path(spool_path)
+    if is_pdf:
+        if fmt not in {"pdf", "txt"}:
+            raise HTTPException(
+                status_code=400,
+                detail="PDF uploads support only fmt=pdf or fmt=txt",
+            )
+        try:
+            page_count = pdf_page_count(spool_path)
+        except PdfReadError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if page_count > request.app.state.config.max_pdf_pages:
+            raise HTTPException(
+                status_code=422,
+                detail=(f"PDF has {page_count} pages, exceeding "
+                        f"TUZKAOCR_MAX_PDF_PAGES={request.app.state.config.max_pdf_pages}"),
+            )
+
     who = f"[{caller}] " if caller else ""
     print(f"{who}submitted job for {page_id!r} domain={domain or 'default'} fmt={fmt}", flush=True)
 
     def work():
+        if not is_pdf and fmt != "pdf":
+            try:
+                img = decode_image_path(spool_path, max_image_pixels)
+                orientation_image = (
+                    decode_gray_image_path(spool_path)
+                    if (orientation or request.app.state.config.orientation) == "auto"
+                    else None
+                )
+            except ImageDecodeError as exc:
+                raise JobInputError(str(exc)) from exc
+            return processor.process(img, page_id=page_id, fmt=fmt,
+                                     role_classifier=role_classifier, with_meta=True,
+                                     source_file=page_id,
+                                     source_identifier=source_identifier,
+                                     profile=alto_profile,
+                                     dpi=read_image_dpi(spool_path),
+                                     physical_img_nr=physical_img_nr,
+                                     orientation=orientation,
+                                     orientation_threshold=orientation_threshold,
+                                     contrast=contrast,
+                                     showthrough=showthrough,
+                                     _orientation_image=orientation_image)
         try:
-            img = decode_image_path(spool_path, max_image_pixels)
-            orientation_image = (
-                decode_gray_image_path(spool_path)
-                if (orientation or request.app.state.config.orientation) == "auto"
-                else None
+            result = process_document(
+                spool_path,
+                processor,
+                fmt,
+                pdf_dpi=request.app.state.config.pdf_dpi,
+                max_pdf_pages=request.app.state.config.max_pdf_pages,
+                max_image_pixels=max_image_pixels,
+                process_options={
+                    "role_classifier": role_classifier,
+                    "source_identifier": source_identifier,
+                    "profile": alto_profile,
+                    "physical_img_nr": physical_img_nr,
+                    "orientation": orientation,
+                    "orientation_threshold": orientation_threshold,
+                    "contrast": contrast,
+                    "showthrough": showthrough,
+                },
+                source_name=page_id,
             )
-        except ImageDecodeError as exc:
+        except (ImageDecodeError, PdfReadError) as exc:
             raise JobInputError(str(exc)) from exc
-        return processor.process(img, page_id=page_id, fmt=fmt,
-                                 role_classifier=role_classifier, with_meta=True,
-                                 source_file=page_id,
-                                 source_identifier=source_identifier,
-                                 profile=alto_profile,
-                                 dpi=read_image_dpi(spool_path),
-                                 physical_img_nr=physical_img_nr,
-                                 orientation=orientation,
-                                 orientation_threshold=orientation_threshold,
-                                 contrast=contrast,
-                                 showthrough=showthrough,
-                                 _orientation_image=orientation_image)
+        content = next(iter(result.outputs.values()))
+        return content, result.metadata
 
-    result_ext = {"txt": ".txt", "page": ".page.xml"}.get(fmt, ".xml")
+    result_ext = {"txt": ".txt", "page": ".page.xml", "pdf": ".pdf"}.get(fmt, ".xml")
     try:
         return store.submit(
             work,
@@ -323,6 +368,7 @@ async def list_models(request: Request, caller_name: Optional[str] = Depends(_re
             "layout_models": [f for f in onnx_files if "dec-" in f],
             "orientation_models": [f for f in onnx_files if f.startswith("orient-")],
         },
+        "formats": sorted(ALLOWED_FMTS),
         "selectable_via_domain": registry.names(),
     }
     for name, domain in registry.domains.items():
@@ -437,7 +483,7 @@ async def get_status(job_id: str, request: Request, caller_name: Optional[str] =
     }
 
 
-def _result_response(store, job_id: str, which: Optional[str] = None) -> PlainTextResponse:
+def _result_response(store, job_id: str, which: Optional[str] = None) -> Response:
     if which is not None and which not in ALLOWED_WHICH:
         raise HTTPException(
             status_code=400,
@@ -454,6 +500,8 @@ def _result_response(store, job_id: str, which: Optional[str] = None) -> PlainTe
     path = store.get_result_path(job_id, which)
     if path is None:
         raise HTTPException(status_code=404, detail="Result not found")
+    if path.suffix.lower() == ".pdf":
+        return FileResponse(path, media_type="application/pdf", filename=path.name)
     content = path.read_text(encoding="utf-8")
     media_type = "text/plain; charset=utf-8" if path.suffix == ".txt" else "text/xml; charset=utf-8"
     return PlainTextResponse(content, media_type=media_type)
