@@ -54,7 +54,7 @@ near `PAGE_WORKERS × LINE_WORKERS × OCR_THREADS`, so do not oversubscribe a sm
 |---|---|---|
 | `TUZKAOCR_HEIGHT_SCALE` | `1.0` | Multiplies predicted line heights (valid range 0.1–10.0) |
 | `TUZKAOCR_MAX_WIDTH` | `3400` | Maximum line-crop width fed to the recognizer, in pixels |
-| `TUZKAOCR_ADAPTIVE_DOWNSAMPLE` | `true` | Size the printed layout pass to each page's text size (never for `handwritten` or `kramarky`) |
+| `TUZKAOCR_ADAPTIVE_DOWNSAMPLE` | `true` | Size the layout pass to each page's text size (`default` and `kramarky`; never for `handwritten`) |
 | `TUZKAOCR_LAYOUT_LINE_HEIGHT` | `12` | Target text-line height, in pixels, at the layout model input when adaptive downsampling is on (valid range 4–64); `0` falls back to the fixed downsample |
 | `TUZKAOCR_READING_ORDER` | `columns` | Order of text blocks on printed pages: `columns` (column by column, aware of printed rules) or `basic` (horizontal bands, left to right); see [reading order](#reading-order) |
 | `TUZKAOCR_LARGE_TEXT` | `true` | Extra layout pass for text far larger than the body text, such as newspaper mastheads; see [large text](#large-text) |
@@ -106,13 +106,16 @@ extra OCR passes. Output coordinates stay in the original image; see
 ### Adaptive downsampling
 
 The layout model works best when text lines reach it about 12 pixels tall. With adaptive
-downsampling on (the default), each printed page's typical line height is estimated first
+downsampling on (the default), each page's typical line height is estimated first
 and the page is scaled so its lines land at `TUZKAOCR_LAYOUT_LINE_HEIGHT` pixels. Small
 newspaper type gets a finer layout pass, large book type a coarser one. Broadsheets cost
 about 2× in layout; ordinary pages cost the same as a fixed pass.
 
+The `default` and `kramarky` domains use it. On kramarky prints it reads small, low-resolution
+scans more accurately and takes about twice as long per page as the fixed downsample.
+
 Set `TUZKAOCR_ADAPTIVE_DOWNSAMPLE=false` (CLI `--no-adaptive`) to use the fixed downsample.
-The `handwritten` and `kramarky` domains always use the fixed downsample.
+The `handwritten` domain always uses the fixed downsample.
 
 ### Reading order
 

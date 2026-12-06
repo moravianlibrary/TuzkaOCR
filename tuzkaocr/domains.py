@@ -603,11 +603,12 @@ def build_domain_config(base_cfg: Config, domain: Domain, *,
     }
     if domain.base != "print":
         values.update(
-            adaptive_downsample=False,
             reading_order="basic",
             large_text=False,
             showthrough=False,
         )
+        if domain.base != "kramarky":
+            values["adaptive_downsample"] = False
 
     if domain.pack:
         for name, value in domain.settings.items():
