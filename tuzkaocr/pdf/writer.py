@@ -11,6 +11,9 @@ import cv2
 import numpy as np
 
 
+_HYPHEN_TAIL = "\u200b"
+
+
 def _tag(element):
     return element.tag.rsplit("}", 1)[-1]
 
@@ -31,7 +34,6 @@ def _alto_lines(alto):
             continue
         words = []
         hyphen = None
-        joined = False
         for node in line.iter():
             kind = _tag(node)
             if kind not in {"String", "HYP"}:
@@ -39,23 +41,22 @@ def _alto_lines(alto):
             content = node.attrib.get("CONTENT", "")
             if not content:
                 continue
-            subs_type = node.attrib.get("SUBS_TYPE")
-            if kind == "String" and subs_type == "HypPart2" and node.attrib.get("SUBS_CONTENT"):
-                continue
             if kind == "HYP" and words:
-                prev, px, py, pw, ph = words[-1]
+                prev, px, py, pw, ph, actual = words[-1]
                 try:
                     right = float(node.attrib["HPOS"]) + float(node.attrib["WIDTH"])
                 except (KeyError, ValueError):
                     right = px + pw + ph * 0.35
-                words[-1] = (prev if joined else prev + content, px, py, max(pw, right - px), ph)
-                hyphen = None if joined else content
+                words[-1] = (prev + content, px, py, max(pw, right - px), ph, actual)
+                hyphen = content if actual is None else None
                 continue
-            if kind == "String" and subs_type == "HypPart1" and node.attrib.get("SUBS_CONTENT"):
-                content = node.attrib["SUBS_CONTENT"]
-                joined = True
-            else:
-                joined = False
+            actual = None
+            if kind == "String" and node.attrib.get("SUBS_CONTENT"):
+                subs_type = node.attrib.get("SUBS_TYPE")
+                if subs_type == "HypPart1":
+                    actual = node.attrib["SUBS_CONTENT"]
+                elif subs_type == "HypPart2":
+                    actual = _HYPHEN_TAIL
             try:
                 x = float(node.attrib["HPOS"])
                 y = float(node.attrib["VPOS"])
@@ -64,16 +65,16 @@ def _alto_lines(alto):
             except (KeyError, ValueError):
                 continue
             if w > 0 and h > 0:
-                words.append((content, x, y, w, h))
+                words.append((content, x, y, w, h, actual))
                 hyphen = None
         if words and pending_hyphen is not None:
             prev_line = lines[-1]
-            prev, px, py, pw, ph = prev_line[-1]
-            prev_line[-1] = (prev[:-len(pending_hyphen)] + words[0][0], px, py, pw, ph)
-            words = words[1:]
+            prev, px, py, pw, ph, _ = prev_line[-1]
+            first, fx, fy, fw, fh, first_actual = words[0]
+            if first_actual is None:
+                prev_line[-1] = (prev, px, py, pw, ph, prev[:-len(pending_hyphen)] + first)
+                words[0] = (first, fx, fy, fw, fh, _HYPHEN_TAIL)
             pending_hyphen = None
-            if not words:
-                continue
         if words:
             lines.append(words)
             pending_hyphen = hyphen
@@ -348,7 +349,7 @@ def write_pdf(pages, out_path, *, lossless=False, jpeg_quality=90, producer="Tuz
         sy = height_pt / page_h
         text_ops = []
         for line in lines:
-            for word_index, (word, x, y, word_w, word_h) in enumerate(line):
+            for word_index, (word, x, y, word_w, word_h, actual) in enumerate(line):
                 usable = "".join(ch for ch in word if ord(ch) in cids)
                 if not usable:
                     continue
@@ -364,13 +365,20 @@ def write_pdf(pages, out_path, *, lossless=False, jpeg_quality=90, producer="Tuz
                 shift_adjustment = -inset * 1000.0 / char_width
                 encoded = "".join(f"{cids[ord(ch)]:04X}" for ch in usable)
                 text_ops.extend(["BT", f"/F0 {_num(font_size)} Tf", "3 Tr", f"{_num(horizontal)} Tz", f"1 0 0 1 {_num(box_x)} {_num(box_y)} Tm"])
+                space_ops = ""
                 if word_index + 1 < len(line):
                     space_cid = cids.get(0x20)
                     target_space = 2.5
                     space_adjustment = (char_width - target_space) * 1000.0 / char_width
-                    text_ops.append(f"[{_num(shift_adjustment)} <{encoded}> {_num(shift_adjustment)} <{space_cid:04X}> {_num(space_adjustment)}] TJ")
+                    space_ops = f" <{space_cid:04X}> {_num(space_adjustment)}"
+                if actual is None:
+                    text_ops.append(f"[{_num(shift_adjustment)} <{encoded}> {_num(shift_adjustment)}{space_ops}] TJ")
                 else:
+                    text_ops.append(f"/Span << /ActualText <FEFF{actual.encode('utf-16-be').hex().upper()}> >> BDC")
                     text_ops.append(f"[{_num(shift_adjustment)} <{encoded}> {_num(shift_adjustment)}] TJ")
+                    text_ops.append("EMC")
+                    if space_ops:
+                        text_ops.append(f"[{space_ops.strip()}] TJ")
                 text_ops.append("ET")
         if include_images:
             matrix = page.get("image_matrix", (width_pt, 0, 0, height_pt, 0, 0))

@@ -34,9 +34,13 @@ ALTO and PAGE output from a PDF is written once per page as `<stem>_p0001.alto.x
 per page and one combined `<stem>.txt` with form-feed page separators. `txt` alone writes only
 the combined text file.
 
-Line-end hyphenated words are joined in the searchable layer. TuzkaOCR uses ALTO
-`SUBS_CONTENT` when it is present and joins the two fragments as a fallback when it is not.
-The visible PDF page is unchanged.
+Line-end hyphenated words are joined in the searchable layer. Both halves stay selectable
+where they are printed, and the first half carries the joined word as PDF `ActualText`.
+TuzkaOCR uses ALTO `SUBS_CONTENT` when it is present and joins the two fragments as a fallback
+when it is not. Viewers that honour `ActualText` (Chrome, Edge, Evince, Okular) copy the joined
+word, followed by an invisible zero-width space where the second half sits; viewers that
+ignore it (Firefox) copy the word as printed, with its hyphen. The visible PDF page is
+unchanged.
 
 ## ALTO XML
 
@@ -161,7 +165,7 @@ internal and is not recorded.
   <processingSoftware>
     <softwareCreator>tuzkaocr</softwareCreator>
     <softwareName>TuzkaOCR</softwareName>
-    <softwareVersion>1.13.0</softwareVersion>
+    <softwareVersion>1.13.1</softwareVersion>
     <applicationDescription>recognition model rec-E-v7</applicationDescription>
   </processingSoftware>
 </Processing>
@@ -170,7 +174,7 @@ internal and is not recorded.
 `processingAgency` is written only when `TUZKAOCR_ALTO_AGENCY` is set. The `basic` profile
 writes two `OCRProcessing` elements instead. For output processed with a custom pack,
 `softwareVersion` includes the pack name and version as build metadata, for example
-`1.13.0+sk-theses.1.0`, and `applicationDescription` also records `domain sk-theses 1.0.0`.
+`1.13.1+sk-theses.1.0`, and `applicationDescription` also records `domain sk-theses 1.0.0`.
 Built-in output keeps the core version alone. PAGE XML uses the combined version in `Creator`
 and adds a `domain` metadata item for pack output.
 
