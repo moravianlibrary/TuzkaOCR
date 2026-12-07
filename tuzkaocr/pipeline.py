@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import json
 from dataclasses import dataclass
 from pathlib import Path
 import threading
@@ -19,6 +20,7 @@ from .lang import LanguageDetector
 from .layout.role import RoleClassifier
 from .ocr.recognizer import create_recognizer
 from .alto import HYPHEN_CHARS, build_alto
+from .articles import ARTICLES_FORMAT, ArticleDetector
 from .pagexml import build_page_xml
 from .orientation import CLASS_ANGLES, OrientationClassifier
 from .showthrough import filter_lines
@@ -328,6 +330,8 @@ class PageProcessor:
         self._lang: Optional[LanguageDetector] = None
         self._orientation: Optional[OrientationClassifier] = None
         self._orientation_lock = threading.Lock()
+        self._articles: Optional[ArticleDetector] = None
+        self._articles_lock = threading.Lock()
 
     def _layout_pass(self, img_bgr: np.ndarray) -> dict:
         if self.config.adaptive_downsample and self.config.layout_line_height > 0:
@@ -582,6 +586,19 @@ class PageProcessor:
             self._lang = LanguageDetector(_models.resolve(self.config.lang_model))
         return self._lang.detect(text)
 
+    def _detect_articles(self, img_bgr: np.ndarray, alto: str, page_id: str) -> dict:
+        with self._articles_lock:
+            if self._articles is None:
+                self._articles = ArticleDetector(_models.bundled_dir() / "articles",
+                                                 threads=self.config.ocr_threads,
+                                                 cpu_mem_arena=self.config.cpu_mem_arena)
+        return {
+            "format": ARTICLES_FORMAT,
+            "model": self._articles.version,
+            "page": page_id,
+            "articles": self._articles.detect(img_bgr, alto),
+        }
+
     def process(self, img_bgr: np.ndarray, page_id: str = "page",
                 fmt: str = "alto", height_scale: Optional[float] = None,
                 role_classifier: Optional[bool] = None, with_meta: bool = False,
@@ -595,9 +612,13 @@ class PageProcessor:
                 orientation_probe: Optional[str] = None,
                 contrast: Optional[str] = None,
                 showthrough: Optional[bool] = None,
+                articles: bool = False,
                 _orientation_image: Optional[np.ndarray] = None):
+        if articles and fmt not in ("alto", "multi"):
+            raise ValueError("article detection needs fmt 'alto' or 'multi'")
         img_h, img_w, blocks, mean_conf, img_scale, orientation_meta = self._run(
-            img_bgr, height_scale=height_scale, role_classifier=role_classifier,
+            img_bgr, height_scale=height_scale,
+            role_classifier=True if articles else role_classifier,
             orientation=orientation,
             orientation_threshold=orientation_threshold,
             orientation_probe=orientation_probe,
@@ -650,11 +671,15 @@ class PageProcessor:
             content = build_alto(page_id, img_h, img_w, blocks, **alto_kwargs)
         if with_meta:
             n_lines = sum(len(b["lines"]) for b in blocks)
-            return content, {
+            metadata = {
                 "mean_conf": round(mean_conf, 4),
                 "n_lines": n_lines,
                 **orientation_meta,
             }
+            if articles:
+                metadata["articles"] = self._detect_articles(
+                    img_bgr, content["alto"] if fmt == "multi" else content, page_id)
+            return content, metadata
         return content
 
     def process_file(self, image_path: str | Path, out_path: str | Path | None = None,
@@ -668,7 +693,8 @@ class PageProcessor:
                      source_file: str | None = None,
                      role_classifier: Optional[bool] = None,
                      profile: Optional[str] = None,
-                     showthrough: Optional[bool] = None):
+                     showthrough: Optional[bool] = None,
+                     articles: bool = False):
         img_path = Path(image_path)
         img = decode_image_path(img_path)
         orientation_mode = orientation if orientation is not None else self.config.orientation
@@ -676,7 +702,8 @@ class PageProcessor:
                              if orientation_mode == "auto" else None)
 
         result = self.process(img, page_id=img_path.stem, fmt=fmt,
-                              with_meta=with_meta,
+                              with_meta=with_meta or articles,
+                              articles=articles,
                               role_classifier=role_classifier,
                               source_file=source_file or img_path.name,
                               source_identifier=source_identifier,
@@ -691,8 +718,12 @@ class PageProcessor:
                               _orientation_image=orientation_image)
 
         metadata = None
-        if with_meta:
+        if with_meta or articles:
             result, metadata = result
+
+        if out_path is not None and articles:
+            Path(f"{_strip_multi_suffix(Path(out_path))}.articles.json").write_text(
+                json.dumps(metadata["articles"], ensure_ascii=False, indent=1), encoding="utf-8")
 
         if out_path is not None:
             if isinstance(result, dict):

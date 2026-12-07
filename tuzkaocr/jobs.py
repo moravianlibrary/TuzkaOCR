@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Callable, Literal, Optional
 
 
-_FMT_EXT = {"alto": ".xml", "page": ".page.xml", "txt": ".txt", "pdf": ".pdf"}
+_FMT_EXT = {"alto": ".xml", "page": ".page.xml", "txt": ".txt", "pdf": ".pdf",
+            "articles": ".articles.json"}
 
 
 @dataclass
@@ -232,7 +233,7 @@ class JobStore:
         cutoff_ts = time.time() - self._max_age.total_seconds()
         removed = 0
         for p in self._results_dir.iterdir():
-            if p.suffix not in (".xml", ".txt", ".pdf"):
+            if p.suffix not in (".xml", ".txt", ".pdf", ".json"):
                 continue
             try:
                 if p.stat().st_mtime < cutoff_ts:

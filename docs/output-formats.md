@@ -161,7 +161,7 @@ internal and is not recorded.
   <processingSoftware>
     <softwareCreator>tuzkaocr</softwareCreator>
     <softwareName>TuzkaOCR</softwareName>
-    <softwareVersion>1.12.0</softwareVersion>
+    <softwareVersion>1.13.0</softwareVersion>
     <applicationDescription>recognition model rec-E-v7</applicationDescription>
   </processingSoftware>
 </Processing>
@@ -170,7 +170,7 @@ internal and is not recorded.
 `processingAgency` is written only when `TUZKAOCR_ALTO_AGENCY` is set. The `basic` profile
 writes two `OCRProcessing` elements instead. For output processed with a custom pack,
 `softwareVersion` includes the pack name and version as build metadata, for example
-`1.12.0+sk-theses.1.0`, and `applicationDescription` also records `domain sk-theses 1.0.0`.
+`1.13.0+sk-theses.1.0`, and `applicationDescription` also records `domain sk-theses 1.0.0`.
 Built-in output keeps the core version alone. PAGE XML uses the combined version in `Creator`
 and adds a `domain` metadata item for pack output.
 
@@ -322,3 +322,48 @@ Without roles every region is `paragraph`.
 `multi` produces ALTO and text from a **single OCR pass**. On the CLI `--out` becomes a stem
 (`page` → `page.alto.xml`, `page.txt`); on the API `?which=alto|txt` selects the download.
 PAGE XML is not part of `multi`.
+
+## Articles (beta)
+
+`--articles` on the CLI, or `articles=true` on the [API](api.md#getting-the-articles-beta), groups
+the text lines of a newspaper page into articles and links each article to its title. The result is
+a separate JSON document: on the CLI a file next to the ALTO (`page.alto.xml` gets
+`page.articles.json`), on the API the `?which=articles` download. It refers to ALTO lines by their `TextLine` `ID`, so the two files belong
+together.
+
+```json
+{
+ "format": "tuzkaocr-articles-beta1",
+ "model": "art-Arch-v1n",
+ "page": "page",
+ "articles": [
+  {"key": "u1", "type": "heading", "heading": null,
+   "line_ids": ["P1_TL0001"], "text": "Z říšské rady.", "title": null},
+  {"key": "u2", "type": "article", "heading": "u1",
+   "line_ids": ["P1_TL0002", "P1_TL0003"], "text": "Ve Vídni, 3. května. …", "title": "Z říšské rady."}
+ ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `key` | Identifier of the unit within the page |
+| `type` | `article`, `heading` (an article title or a section rubric), `advertisement` or `page_furniture` (running head, page number, imprint) |
+| `heading` | `key` of the title or rubric the unit belongs to, or `null` |
+| `line_ids` | ALTO `TextLine` IDs of the unit in reading order |
+| `text` | The unit's lines joined by spaces |
+| `title` | Text of the linked title, or `null` |
+
+Every line of the page is in exactly one unit. An article's headline is its own `heading` unit;
+an advertisement has no title — its headline stays inside the advertisement.
+
+This is a beta and the format may change:
+
+- It works with the print domain, image input and the `alto` or `multi` format only — not with PDF
+  input.
+- It turns [line roles](#line-roles) on, so the ALTO carries role tags.
+- It was built for Czech newspapers. On other layouts and languages expect weaker results.
+- It always runs on the CPU and adds one to two seconds per page on four threads and about 1 GB of
+  memory per worker.
+- Expect errors: an article continuing in another column may come out in two parts, two short
+  neighbouring items may be merged, and subtitles or bylines are sometimes marked as titles.

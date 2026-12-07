@@ -19,15 +19,16 @@ def _init_worker(cfg_kwargs: dict) -> None:
 
 
 def _process_one(args_tuple) -> tuple[str, float, str | None, dict | None]:
-    img_path, out_path, fmt, pdf_dpi, max_pdf_pages, max_image_pixels = args_tuple
+    img_path, out_path, fmt, pdf_dpi, max_pdf_pages, max_image_pixels, articles = args_tuple
     t0 = time.time()
     try:
         from tuzkaocr.pdf.document import is_pdf_path, process_document
 
         if fmt != "pdf" and not is_pdf_path(img_path):
             _, metadata = _pool_processor.process_file(
-                img_path, out_path=out_path, fmt=fmt, with_meta=True,
+                img_path, out_path=out_path, fmt=fmt, with_meta=True, articles=articles,
             )
+            metadata.pop("articles", None)
             return str(img_path), time.time() - t0, None, metadata
 
         result = process_document(
@@ -123,6 +124,10 @@ def main() -> None:
     p.add_argument("--role-classifier", dest="role_classifier", action="store_true",
                    help="Tag each line with role (body/heading/header/footer/page_number) in ALTO TYPE attr")
     p.set_defaults(role_classifier=False)
+    p.add_argument("--articles", action="store_true",
+                   help="Beta: detect newspaper articles and their titles and write <name>.articles.json "
+                        "next to the ALTO (print domain, image input, --format alto or multi; "
+                        "turns the role classifier on)")
 
     p.add_argument("--alto-profile", choices=["ndk", "basic"], default=None,
                    help="ALTO flavour: ndk (Czech NDK ingest profile) or basic (legacy)")
@@ -222,6 +227,14 @@ def main() -> None:
     if args.batch and (args.physical_img_nr is not None or args.source_identifier is not None):
         p.error("--physical-img-nr and --source-identifier apply to a single image, not --batch")
 
+    if args.articles:
+        if domain.base != "print":
+            p.error("--articles works only with the print domain")
+        if args.format not in ("alto", "multi"):
+            p.error("--articles needs --format alto or multi")
+        if not args.batch and is_pdf_path(args.input):
+            p.error("--articles does not support PDF input")
+
     from tuzkaocr.alto import physical_page_number
     overrides = {
         "layout_model": args.layout_model,
@@ -290,8 +303,15 @@ def main() -> None:
                 img_path, out_path=out_path, fmt=args.format, with_meta=True,
                 source_identifier=args.source_identifier,
                 physical_img_nr=args.physical_img_nr,
+                articles=args.articles,
             )
             elapsed = time.time() - t0
+            if args.articles:
+                units = metadata["articles"]["articles"]
+                stem = str(out_path)[:-len(".alto.xml")] if str(out_path).endswith(".alto.xml") else out_path
+                print(f"Articles (beta): {sum(u['type'] == 'article' for u in units)} articles, "
+                      f"{sum(u['type'] == 'heading' for u in units)} titles → {stem}.articles.json",
+                      flush=True)
 
             if args.format == "multi":
                 n_lines = result["txt"].count("\n")
@@ -360,7 +380,7 @@ def main() -> None:
         suffix = suffix_map[args.format]
         tasks = [
             (str(img), str(out_dir / (img.stem + suffix)), args.format,
-             cfg.pdf_dpi, cfg.max_pdf_pages, cfg.max_image_pixels)
+             cfg.pdf_dpi, cfg.max_pdf_pages, cfg.max_image_pixels, args.articles)
             for img in images
         ]
 

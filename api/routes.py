@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import threading
 import time
@@ -26,7 +27,7 @@ from tuzkaocr.pdf.reader import PdfReadError, pdf_page_count
 
 ALLOWED_FMTS = {"alto", "page", "txt", "multi", "pdf"}
 ALLOWED_ALTO_PROFILES = {"ndk", "basic"}
-ALLOWED_WHICH = {"alto", "txt"}
+ALLOWED_WHICH = {"alto", "txt", "articles"}
 SPOOL_PREFIX = "tuzkaocr-upload-"
 
 router = APIRouter()
@@ -230,7 +231,8 @@ def _submit(request: Request, spool_path: Path, page_id: str,
             orientation: Optional[str] = None,
             orientation_threshold: Optional[float] = None,
             contrast: Optional[str] = None,
-            showthrough: Optional[bool] = None) -> str:
+            showthrough: Optional[bool] = None,
+            articles: Optional[bool] = None) -> str:
     domain = _validate_domain(request, domain)
     fmt = _validate_fmt(fmt)
     alto_profile = _validate_alto_profile(alto_profile)
@@ -244,6 +246,18 @@ def _submit(request: Request, spool_path: Path, page_id: str,
     processor = cache.get(domain=domain)
 
     is_pdf = is_pdf_path(spool_path)
+    articles = articles is True
+    if articles:
+        if fmt not in {"alto", "multi"} or is_pdf:
+            raise HTTPException(
+                status_code=400,
+                detail="articles=true needs an image upload and fmt=alto or fmt=multi",
+            )
+        if request.app.state.domains.resolve(domain).base != "print":
+            raise HTTPException(
+                status_code=400,
+                detail="articles=true works only with the print domain",
+            )
     if is_pdf:
         if fmt not in {"pdf", "txt"}:
             raise HTTPException(
@@ -275,7 +289,8 @@ def _submit(request: Request, spool_path: Path, page_id: str,
                 )
             except ImageDecodeError as exc:
                 raise JobInputError(str(exc)) from exc
-            return processor.process(img, page_id=page_id, fmt=fmt,
+            content, metadata = processor.process(img, page_id=page_id, fmt=fmt,
+                                     articles=articles,
                                      role_classifier=role_classifier, with_meta=True,
                                      source_file=page_id,
                                      source_identifier=source_identifier,
@@ -287,6 +302,11 @@ def _submit(request: Request, spool_path: Path, page_id: str,
                                      contrast=contrast,
                                      showthrough=showthrough,
                                      _orientation_image=orientation_image)
+            if articles:
+                detected = json.dumps(metadata.pop("articles"), ensure_ascii=False, indent=1)
+                content = ({**content, "articles": detected} if isinstance(content, dict)
+                           else {"alto": content, "articles": detected})
+            return content, metadata
         try:
             result = process_document(
                 spool_path,
@@ -404,7 +424,8 @@ async def _ingest_upload(request: Request, upload: UploadFile,
                          orientation: Optional[str] = None,
                          orientation_threshold: Optional[float] = None,
                          contrast: Optional[str] = None,
-                         showthrough: Optional[bool] = None) -> str:
+                         showthrough: Optional[bool] = None,
+                         articles: Optional[bool] = None) -> str:
     _reject_if_full(request)
     cfg = request.app.state.config
     spool_path = await _read_upload(upload, cfg.spool_dir)
@@ -425,6 +446,7 @@ async def _ingest_upload(request: Request, upload: UploadFile,
             orientation_threshold=orientation_threshold,
             contrast=contrast,
             showthrough=showthrough,
+            articles=articles,
         )
         submitted = True
         return job_id
@@ -447,6 +469,7 @@ async def process_image(
     orientation_threshold: Optional[float] = Form(None),
     contrast: Optional[str] = Form(None),
     showthrough: Optional[bool] = Form(None),
+    articles: Optional[bool] = Form(None),
     caller_name: Optional[str] = Depends(_require_key),
 ):
     job_id = await _ingest_upload(request, image, domain, fmt,
@@ -457,7 +480,8 @@ async def process_image(
                                   orientation=orientation,
                                   orientation_threshold=orientation_threshold,
                                   contrast=contrast,
-                                  showthrough=showthrough)
+                                  showthrough=showthrough,
+                                  articles=articles)
     return {"job_id": job_id, "status": "queued"}
 
 
@@ -503,7 +527,8 @@ def _result_response(store, job_id: str, which: Optional[str] = None) -> Respons
     if path.suffix.lower() == ".pdf":
         return FileResponse(path, media_type="application/pdf", filename=path.name)
     content = path.read_text(encoding="utf-8")
-    media_type = "text/plain; charset=utf-8" if path.suffix == ".txt" else "text/xml; charset=utf-8"
+    media_type = {".txt": "text/plain; charset=utf-8",
+                  ".json": "application/json; charset=utf-8"}.get(path.suffix, "text/xml; charset=utf-8")
     return PlainTextResponse(content, media_type=media_type)
 
 
@@ -528,6 +553,7 @@ async def upload_legacy(
     orientation_threshold: Optional[float] = Form(None),
     contrast: Optional[str] = Form(None),
     showthrough: Optional[bool] = Form(None),
+    articles: Optional[bool] = Form(None),
     caller_name: Optional[str] = Depends(_require_key),
 ):
     job_id = await _ingest_upload(request, file, domain, fmt,
@@ -538,7 +564,8 @@ async def upload_legacy(
                                   orientation=orientation,
                                   orientation_threshold=orientation_threshold,
                                   contrast=contrast,
-                                  showthrough=showthrough)
+                                  showthrough=showthrough,
+                                  articles=articles)
     return {"id": job_id}
 
 

@@ -47,6 +47,7 @@ Legacy-compatible aliases exist for older clients — see [below](#legacy-endpoi
 | `domain` | string | printed | `default`, `print`, a built-in domain, or a loaded pack name |
 | `fmt` | string | `alto` | `alto`, `page`, `pdf`, `txt`, `multi` for image uploads; PDF uploads allow only `pdf` or `txt` |
 | `role_classifier` | bool | server default | `true` / `false` |
+| `articles` | bool | `false` | **Beta.** `true` also detects newspaper articles; see [getting the articles](#getting-the-articles-beta) |
 | `alto_profile` | string | server default (`ndk`) | `ndk`, `basic` |
 | `orientation` | string | server default (`off`) | `off`, `auto` |
 | `orientation_threshold` | float | server default (`0.9`) | 0–1 |
@@ -134,13 +135,30 @@ curl -o result.alto.xml "http://localhost:8000/api/v1/result/$JOB"
 curl -o result.txt      "http://localhost:8000/api/v1/result/$JOB?which=txt"
 ```
 
+### Getting the articles (beta)
+
+With `articles=true` the job also detects newspaper articles and their titles, and
+`?which=articles` downloads them as JSON in the [articles format](output-formats.md#articles-beta).
+It needs an image upload, the print domain and `fmt=alto` or `fmt=multi`; anything else is
+rejected with `400`. It turns [line roles](output-formats.md#line-roles) on for that job.
+
+```bash
+JOB=$(curl -s -F "image=@page.jpg" -F "articles=true" \
+        http://localhost:8000/api/v1/process | jq -r .job_id)
+
+curl -o page.alto.xml      "http://localhost:8000/api/v1/result/$JOB"
+curl -o page.articles.json "http://localhost:8000/api/v1/result/$JOB?which=articles"
+```
+
+The JSON refers to lines by their ALTO `TextLine` IDs, so keep the two downloads together.
+
 ## Status codes
 
 | Code | When |
 |---|---|
 | `200` | Result returned |
 | `202` | Job accepted but still `queued` or `running` |
-| `400` | Unknown `fmt`, `alto_profile`, `which`, invalid `physical_img_nr`, or an unsupported PDF format |
+| `400` | Unknown `fmt`, `alto_profile`, `which`, invalid `physical_img_nr`, an unsupported PDF format, or `articles=true` with a PDF, a non-print domain or a format other than `alto` / `multi` |
 | `401` | Missing or invalid API key, when authentication is enabled |
 | `404` | Unknown job ID, or no result file for it |
 | `413` | Request body exceeds `TUZKAOCR_MAX_UPLOAD_MB` |
@@ -206,7 +224,7 @@ Off by default, which is only safe on a trusted network. Two modes, both using t
 version and a `custom` boolean; pack names are not exposed on this public endpoint:
 
 ```json
-{"status": "ok", "version": "1.12.0", "custom": false}
+{"status": "ok", "version": "1.13.0", "custom": false}
 ```
 
 `GET /api/v1/version` uses the API key when authentication is enabled and lists pack names,
@@ -214,7 +232,7 @@ versions, bases, and any skipped-pack reason:
 
 ```json
 {
-  "version": "1.12.0",
+  "version": "1.13.0",
   "custom": true,
   "default_domain": "slovak",
   "domains": [
@@ -232,7 +250,7 @@ curl -s http://localhost:8000/api/v1/models
 
 ```json
 {
-  "version": "1.12.0",
+  "version": "1.13.0",
   "defaults":    {"ocr_model": "rec-E-v7.onnx",  "layout_model": "dec-B-v2.onnx", "height_scale": 1.0},
   "kramarky":    {"ocr_model": "rec-E-v4k7.onnx", "layout_model": "dec-B-v1k.onnx"},
   "handwritten": {"ocr_model": "rec-I-v2.onnx",  "layout_model": "dec-B-v2h.onnx"},

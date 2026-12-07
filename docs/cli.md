@@ -227,6 +227,7 @@ None of these are needed for ordinary OCR. See [Configuration](configuration.md#
 | `--no-large-text` | *large text on* | Skip the extra layout pass for mastheads and other very large text |
 | `--no-showthrough` | *show-through removal on* | Keep faint mirrored text showing through from the reverse side; see [show-through](configuration.md#show-through) |
 | `--role-classifier` | off | Tag each line with a structural role in the ALTO output |
+| `--articles` | off | **Beta.** Detect newspaper articles and their titles and write `<name>.articles.json` next to the ALTO; see [articles](output-formats.md#articles-beta) |
 | `--contrast` | `off` | `off`, `on`, `auto` or `line`; see [contrast normalisation](configuration.md#contrast-normalisation) |
 
 `--no-adaptive`, `--reading-order`, `--no-large-text` and `--no-showthrough` affect the printed
