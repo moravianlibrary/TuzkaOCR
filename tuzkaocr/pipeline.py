@@ -116,6 +116,30 @@ def _word_bbox(t_start: int, t_end: int, crop_w: int,
     return _bbox_from_quad(x1, 0, x2, _TARGET_H, M_scaled)
 
 
+def _ink_end_frame(gray: np.ndarray, t_last: int) -> int:
+    width = gray.shape[1]
+    start = min(max(0, t_last * _BACKBONE_STRIDE), width - 1)
+    low = float(np.percentile(gray, 2))
+    median = float(np.median(gray))
+    if median - low < 40:
+        return t_last
+    dark = (gray[:, start:] < (low + median) / 2.0).sum(axis=0) >= 2
+    max_gap = max(4, _TARGET_H // 5)
+    end = None
+    gap = 0
+    for offset, has_ink in enumerate(dark):
+        if has_ink:
+            end = offset
+            gap = 0
+        else:
+            gap += 1
+            if gap > max_gap:
+                break
+    if end is None:
+        return t_last
+    return max(t_last, (start + end) // _BACKBONE_STRIDE)
+
+
 def _hyphen_split_bboxes(span, crop_w: int, M_scaled: np.ndarray):
     x0 = span.t_start * _BACKBONE_STRIDE
     x2 = min((span.t_end + 1) * _BACKBONE_STRIDE, crop_w)
@@ -399,7 +423,9 @@ class PageProcessor:
                          dtype=np.float64).reshape(-1, 1, 2), d.M).reshape(-1, 2)
 
             words = []
-            for span in word_spans:
+            for index, span in enumerate(word_spans):
+                if index == len(word_spans) - 1:
+                    span = span._replace(t_end=_ink_end_frame(d.gray, span.t_end))
                 wh, wv, ww, wht = _word_bbox(span.t_start, span.t_end, crop_w, d.M)
                 word = {"text": span.text, "hpos": wh, "vpos": wv,
                         "width": ww, "height": wht}

@@ -357,25 +357,26 @@ def write_pdf(pages, out_path, *, lossless=False, jpeg_quality=90, producer="Tuz
                 box_y = height_pt - (y + word_h) * sy
                 box_w = word_w * sx
                 box_h = word_h * sy
-                inset = min(1.9, box_w * 0.25)
+                last = word_index + 1 == len(line)
+                gap = 0.0 if last else min(1.9, box_w * 0.25)
                 font_size = max(0.1, box_h)
-                glyph_width = max(0.1, box_w - 2 * inset)
+                glyph_width = max(0.1, box_w - gap)
                 horizontal = max(0.01, glyph_width / (len(usable) * font_size) * 100.0)
                 char_width = font_size * horizontal / 100.0
-                shift_adjustment = -inset * 1000.0 / char_width
+                tail = "" if last else f" {_num(-gap * 1000.0 / char_width)}"
                 encoded = "".join(f"{cids[ord(ch)]:04X}" for ch in usable)
                 text_ops.extend(["BT", f"/F0 {_num(font_size)} Tf", "3 Tr", f"{_num(horizontal)} Tz", f"1 0 0 1 {_num(box_x)} {_num(box_y)} Tm"])
                 space_ops = ""
-                if word_index + 1 < len(line):
+                if not last:
                     space_cid = cids.get(0x20)
                     target_space = 2.5
                     space_adjustment = (char_width - target_space) * 1000.0 / char_width
                     space_ops = f" <{space_cid:04X}> {_num(space_adjustment)}"
                 if actual is None:
-                    text_ops.append(f"[{_num(shift_adjustment)} <{encoded}> {_num(shift_adjustment)}{space_ops}] TJ")
+                    text_ops.append(f"[<{encoded}>{tail}{space_ops}] TJ")
                 else:
                     text_ops.append(f"/Span << /ActualText <FEFF{actual.encode('utf-16-be').hex().upper()}> >> BDC")
-                    text_ops.append(f"[{_num(shift_adjustment)} <{encoded}> {_num(shift_adjustment)}] TJ")
+                    text_ops.append(f"[<{encoded}>{tail}] TJ")
                     text_ops.append("EMC")
                     if space_ops:
                         text_ops.append(f"[{space_ops.strip()}] TJ")
