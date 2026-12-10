@@ -8,6 +8,8 @@ from scipy import ndimage as ndi
 
 from .reading_order import order_page
 
+_GUTTER_SUPPORT = 4
+
 
 @dataclass
 class TextLine:
@@ -420,6 +422,159 @@ def _split_bridged_columns(region: Region, sep_map: np.ndarray,
     return out
 
 
+def _gutter_maps(page_gray: np.ndarray, sep_map: np.ndarray, line_h: float):
+    gray = page_gray if page_gray.dtype == np.uint8 else np.clip(page_gray, 0, 255).astype(np.uint8)
+    dark = cv2.adaptiveThreshold(gray, 1, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(3, int(round(2.5 * line_h)))))
+    printed = cv2.morphologyEx(dark, cv2.MORPH_OPEN, kernel) > 0
+    sep_rules = cv2.morphologyEx((sep_map > 0.3).astype(np.uint8), cv2.MORPH_OPEN, kernel) > 0
+    return printed | sep_rules, (dark > 0) & ~printed, printed
+
+
+def _cut_line(ln: TextLine, x_start=None, x_end=None) -> TextLine:
+    bl = np.asarray(ln.baseline, float)
+    lo = bl[0, 0] if x_start is None else x_start
+    hi = bl[-1, 0] if x_end is None else x_end
+    pts = [(lo, float(np.interp(lo, bl[:, 0], bl[:, 1])))]
+    pts += [(x, y) for x, y in bl if lo < x < hi]
+    pts += [(hi, float(np.interp(hi, bl[:, 0], bl[:, 1])))]
+    pts = [(int(round(x)), int(round(y))) for x, y in pts]
+    poly = _baseline_to_polygon_normal(pts, ln.heights[0], ln.heights[1])
+    return TextLine(baseline=pts, polygon=[(int(x), int(y)) for x, y in poly], heights=ln.heights)
+
+
+def _gutter_cut_pass(lines: List[TextLine], maps: np.ndarray, page_gray: np.ndarray,
+                     state: dict) -> Tuple[List[TextLine], int]:
+    n = len(lines)
+    H, W = maps.shape[:2]
+    if n < 2 * _GUTTER_SUPPORT + 1:
+        return lines, 0
+    x0 = np.array([min(p[0] for p in ln.baseline) for ln in lines], float)
+    x1 = np.array([max(p[0] for p in ln.baseline) for ln in lines], float)
+    cy = np.array([np.mean([p[1] for p in ln.baseline]) for ln in lines], float)
+    hs = np.array([max(1.0, ln.heights[0] + ln.heights[1]) for ln in lines], float)
+    lh = float(np.median(hs))
+    long_enough = (x1 - x0) >= 6.0 * lh
+    if int(long_enough.sum()) < 2 * _GUTTER_SUPPORT:
+        return lines, 0
+    end_map = maps[:, :, 3]
+    out: List[TextLine] = []
+    n_cuts = 0
+    for i, ln in enumerate(lines):
+        if x1[i] - x0[i] < 3.0 * lh or hs[i] > 1.5 * lh:
+            out.append(ln)
+            continue
+        near = long_enough & (np.abs(cy - cy[i]) <= 10.0 * lh)
+        near[i] = False
+        inside = near & (x1 > x0[i] + 1.5 * lh) & (x1 < x1[i] - 1.5 * lh)
+        ends = np.sort(x1[inside])
+        gutters = []
+        k = 0
+        while k < len(ends):
+            m = k
+            while m + 1 < len(ends) and ends[m + 1] - ends[k] <= 0.8 * lh:
+                m += 1
+            if m - k + 1 >= _GUTTER_SUPPORT:
+                e = float(np.median(ends[k:m + 1]))
+                left = inside & (np.abs(x1 - e) <= 0.8 * lh)
+                right = near & (x0 >= e - 0.5 * lh) & (x0 <= e + 1.5 * lh)
+                if int(right.sum()) >= _GUTTER_SUPPORT:
+                    gutters.append((e, float(np.median(x0[right])), left, right))
+            k = m + 1
+        if not gutters:
+            out.append(ln)
+            continue
+        if "rule" not in state:
+            state["rule"], state["ink"], state["printed"] = _gutter_maps(
+                page_gray, np.maximum(maps[:, :, 4], 0), lh)
+        rule, ink, printed = state["rule"], state["ink"], state["printed"]
+        b0 = int(max(0, np.floor(cy[i] - ln.heights[0])))
+        b1 = int(min(H, np.ceil(cy[i] + ln.heights[1]) + 1))
+        cuts = []
+        for e, s, left, right in gutters:
+            support = left | right
+            a = int(max(0, np.floor(min(e, s) - 0.5 * lh)))
+            b = int(min(W, np.ceil(max(e, s) + 0.5 * lh) + 1))
+            y0 = int(max(0, cy[support].min() - lh))
+            y1 = int(min(H, cy[support].max() + 1))
+            if b - a < 1 or y1 - y0 < 1 or b1 <= b0:
+                continue
+            tall = rule[y0:y1, a:b]
+            cover = (tall | np.roll(tall, 1, axis=1) | np.roll(tall, -1, axis=1)).mean(axis=0)
+            gi = int(np.argmax(cover))
+            if cover[gi] < 0.5:
+                continue
+            thick = printed[y0:y1, a:b].mean(axis=0) >= 0.25
+            seed = [j for j in (gi, gi - 1, gi + 1) if 0 <= j < len(thick) and thick[j]]
+            lo = hi = seed[0] if seed else gi
+            while lo > 0 and thick[lo - 1]:
+                lo -= 1
+            while hi + 1 < len(thick) and thick[hi + 1]:
+                hi += 1
+            if seed and hi - lo + 1 > max(3, 0.5 * lh):
+                continue
+            g = a + gi
+            if g - x0[i] < 1.5 * lh or x1[i] - g < 1.5 * lh:
+                continue
+            by_rule = float(rule[b0:b1, max(0, g - 1):g + 2].any(axis=1).mean()) >= 0.5
+            if not by_rule:
+                lo = int(max(0, g - round(0.5 * lh)))
+                hi = int(min(W, g + round(0.5 * lh) + 1))
+                in_grid = bool((np.abs(cy[left] - cy[i]) <= 1.6 * lh).any()
+                               and (np.abs(cy[right] - cy[i]) <= 1.6 * lh).any())
+                centred = bool(x0[i] > np.median(x0[left]) + 2.5 * lh
+                               and x1[i] < np.median(x1[right]) - 2.5 * lh)
+                across = ((x0 < g - 1.5 * lh) & (x1 > g + 1.5 * lh)
+                          & (np.abs(cy - cy[i]) <= 1.6 * lh) & (np.abs(cy - cy[i]) > 0.3 * lh))
+                if (hs[i] > 1.3 * lh or not in_grid or centred or bool(across.any())
+                        or float(end_map[b0:b1, lo:hi].max()) < 0.2):
+                    continue
+            row = ink[b0:b1].any(axis=0)
+            w0 = max(0, g - int(lh))
+            li = np.flatnonzero(row[w0:g])
+            ri = np.flatnonzero(row[g + 1:g + 1 + int(lh)])
+            x_end = int(w0 + li[-1] + 1) if li.size else g
+            x_start = int(g + ri[0]) if ri.size else g
+            cuts.append((g, x_end, max(x_start, x_end + 1)))
+        if not cuts:
+            out.append(ln)
+            continue
+        cuts.sort()
+        start = None
+        for _, x_end, x_start in cuts:
+            out.append(_cut_line(ln, x_start=start, x_end=x_end))
+            start = x_start
+        out.append(_cut_line(ln, x_start=start))
+        n_cuts += len(cuts)
+    return out, n_cuts
+
+
+def _cut_lines_at_gutters(lines: List[TextLine], maps: np.ndarray,
+                          page_gray: np.ndarray = None) -> List[TextLine]:
+    if page_gray is None or page_gray.shape[:2] != maps.shape[:2]:
+        return lines
+    state: dict = {}
+    for _ in range(6):
+        lines, n_cuts = _gutter_cut_pass(lines, maps, page_gray, state)
+        if not n_cuts:
+            break
+    return lines
+
+
+def _split_bridge_runs(parts: List[Region], line_h: float) -> List[Region]:
+    if len(parts) != 3:
+        return parts
+    bridge = sorted(parts[2].lines, key=_line_center_y)
+    runs = [[bridge[0]]]
+    for ln in bridge[1:]:
+        if _line_center_y(ln) - _line_center_y(runs[-1][-1]) > 3.0 * line_h:
+            runs.append([])
+        runs[-1].append(ln)
+    if len(runs) == 1:
+        return parts
+    return parts[:2] + [Region(lines=r, polygon=_region_hull(r)) for r in runs]
+
+
 def _region_bbox(r: Region) -> Tuple[int, int, int, int]:
     pts = r.polygon if r.polygon else [p for ln in r.lines for p in ln.polygon]
     if not pts:
@@ -481,7 +636,15 @@ def maps_to_regions(maps: np.ndarray, page_gray: np.ndarray = None,
         return []
     sep_map = np.maximum(maps[:, :, 4], 0)
     lines = _merge_line_fragments(lines, sep_map)
+    columns = reading_order == "columns"
+    if columns:
+        lines = _cut_lines_at_gutters(lines, maps, page_gray)
     groups = _cluster_regions(lines, sep_map)
     regions = _assemble_regions(groups, column_split=column_split)
-    regions = [r2 for r in regions for r2 in _split_bridged_columns(r, sep_map)]
+    if columns:
+        line_h = float(np.median([max(1.0, ln.heights[0] + ln.heights[1]) for ln in lines]))
+        regions = [r2 for r in regions
+                   for r2 in _split_bridge_runs(_split_bridged_columns(r, sep_map), line_h)]
+    else:
+        regions = [r2 for r in regions for r2 in _split_bridged_columns(r, sep_map)]
     return order_page_regions(regions, sep_map, page_gray, reading_order)

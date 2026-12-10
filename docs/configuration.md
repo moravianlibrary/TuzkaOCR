@@ -124,8 +124,10 @@ PAGE XML.
 
 With `columns` (the default), printed horizontal rules, column gutters and full-width
 headings divide the page, and each column is read top to bottom. A paragraph's last line that
-the layout model split off is joined back to its paragraph. `basic` reads
-horizontal bands left to right.
+the layout model split off is joined back to its paragraph. A text line that the layout model
+drew across the thin printed rule between two columns is cut at that rule, so the columns stay
+separate blocks; rarely this splits a real full-width line, such as an advert or imprint line,
+into two. `basic` reads horizontal bands left to right and does not cut lines.
 
 ### Large text
 
