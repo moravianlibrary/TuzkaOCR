@@ -49,7 +49,7 @@ Model files are installed as package data, so nothing is downloaded at first run
 | `rec-I-v2.style.onnx` | 0.3 MB | Page style, used with `rec-I-v2.onnx` |
 | `rec-H-v6.onnx` | 12.4 MB | Older handwritten recognizer, selectable by name |
 | `role-H5.onnx` | 1.1 MB | Line role classifier |
-| `articles/` | 14 MB | Article detection (beta, `art-Arch-v1n`): four ONNX graphs and `meta.json`; loaded only with `--articles` |
+| `articles/` | 20 MB | Article detection (beta, `art-Byline-v1`): five ONNX graphs, a WordPiece vocabulary and `meta.json`; loaded only with `--articles` |
 | `orient-A.onnx` | 1.2 MB | Page orientation |
 | `vocab.json` | 1.4 KB | Shared, append-only recognizer vocabulary with 233 characters |
 | `lang-A-v1.npz` | 45 KB | Language identification for ALTO `LANG` |

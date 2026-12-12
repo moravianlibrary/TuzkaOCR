@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from .corrector import ArticleCorrector
 from .decode import decode
 from .features import page_features
 from .paragraphs import build_paragraphs
@@ -39,6 +40,7 @@ class ArticleDetector:
         self._taus = (float(meta["tau_seq"]), float(meta["tau_block"]))
         self._merge_tau = float(meta["merge_tau"])
         self.version = str(meta["version"])
+        self._corrector = ArticleCorrector(model_dir, meta, opts)
 
     def _encode_lines(self, page: dict) -> np.ndarray:
         n = len(page["rects"])
@@ -100,6 +102,7 @@ class ArticleDetector:
         paragraphs = build_paragraphs(page, hidden, edge_prob)
         types, ante, parent = self._paragraph_scores(paragraphs)
         units = decode(page, paragraphs, edge_prob, types, ante, parent, self._taus, self._merge_tau)
+        units = self._corrector.correct(gray, alto_xml, units)
         text = dict(zip(page["line_ids"], page["texts"]))
         by_key = {unit["key"]: unit for unit in units}
         for unit in units:

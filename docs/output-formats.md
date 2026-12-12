@@ -338,7 +338,7 @@ together.
 ```json
 {
  "format": "tuzkaocr-articles-beta1",
- "model": "art-Arch-v1n",
+ "model": "art-Byline-v1",
  "page": "page",
  "articles": [
   {"key": "u1", "type": "heading", "heading": null,
