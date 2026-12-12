@@ -24,7 +24,7 @@ def _process_one(args_tuple) -> tuple[str, float, str | None, dict | None]:
     try:
         from tuzkaocr.pdf.document import is_pdf_path, process_document
 
-        if fmt != "pdf" and not is_pdf_path(img_path):
+        if fmt != "pdf" and "," not in fmt and not is_pdf_path(img_path):
             _, metadata = _pool_processor.process_file(
                 img_path, out_path=out_path, fmt=fmt, with_meta=True, articles=articles,
             )
@@ -32,7 +32,7 @@ def _process_one(args_tuple) -> tuple[str, float, str | None, dict | None]:
             return str(img_path), time.time() - t0, None, metadata
 
         result = process_document(
-            img_path, _pool_processor, fmt, output_path=out_path,
+            img_path, _pool_processor, fmt.split(","), output_path=out_path,
             pdf_dpi=pdf_dpi, max_pdf_pages=max_pdf_pages,
             max_image_pixels=max_image_pixels,
             progress=_page_progress(Path(img_path).name) if is_pdf_path(img_path) else None,
@@ -60,6 +60,19 @@ def _eta_clock(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
 
+def _format_arg(value: str) -> str:
+    from tuzkaocr.pdf.document import parse_formats
+    if value in ("alto", "page", "txt", "multi", "pdf"):
+        return value
+    try:
+        formats = parse_formats(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not alto, page, txt, multi, pdf or a comma-separated list of "
+            "alto, page, txt, pdf")
+    return "multi" if formats == ("alto", "txt") else ",".join(formats)
+
+
 def _page_progress(name: str):
     def progress(index, total, page_number, elapsed):
         eta = elapsed / max(1, index) * (total - index)
@@ -80,9 +93,10 @@ def main() -> None:
     p.add_argument("input", nargs="?", help="Image or PDF file, or directory (with --batch)")
     p.add_argument("--out",      default=None,    help="Output file path (single input)")
     p.add_argument("--out-dir",  default="results", help="Output directory (batch mode)")
-    p.add_argument("--format",   choices=["alto", "page", "txt", "multi", "pdf"], default="alto",
+    p.add_argument("--format",   type=_format_arg, default="alto",
                    help="Output format: alto (ALTO XML), page (PAGE XML), txt (plain text), "
-                        "multi (ALTO and text), or pdf (searchable PDF)")
+                        "multi (ALTO and text), pdf (searchable PDF), or several of alto, page, "
+                        "txt, pdf joined by commas, all from one OCR pass")
     p.add_argument("--batch",    action="store_true", help="Process all supported files in a directory")
     p.add_argument("--workers",  type=int, default=2, help="Parallel page workers (batch)")
     p.add_argument("--pdf-dpi", type=int, default=None,
@@ -285,7 +299,7 @@ def main() -> None:
 
         img_path = Path(args.input)
         suffix_map = {"alto": ".alto.xml", "page": ".page.xml", "txt": ".txt", "multi": "", "pdf": ".pdf"}
-        if args.format == "multi":
+        if args.format == "multi" or "," in args.format:
             out_path = Path(args.out) if args.out else img_path.with_suffix("")
         else:
             out_path = Path(args.out) if args.out else img_path.with_suffix(suffix_map[args.format])
@@ -298,7 +312,7 @@ def main() -> None:
                   "1 — pass --physical-img-nr to record the page's place in the volume",
                   file=sys.stderr, flush=True)
 
-        if args.format != "pdf" and not is_pdf_path(img_path):
+        if args.format != "pdf" and "," not in args.format and not is_pdf_path(img_path):
             result, metadata = processor.process_file(
                 img_path, out_path=out_path, fmt=args.format, with_meta=True,
                 source_identifier=args.source_identifier,
@@ -335,7 +349,7 @@ def main() -> None:
 
         try:
             result = process_document(
-                img_path, processor, args.format, output_path=out_path,
+                img_path, processor, args.format.split(","), output_path=out_path,
                 pdf_dpi=cfg.pdf_dpi, max_pdf_pages=cfg.max_pdf_pages,
                 max_image_pixels=cfg.max_image_pixels,
                 progress=_page_progress(img_path.name) if is_pdf_path(img_path) else None,
@@ -377,7 +391,7 @@ def main() -> None:
         print(f"Processing {len(images)} input(s) with {args.workers} worker(s)...", flush=True)
 
         suffix_map = {"alto": ".alto.xml", "page": ".page.xml", "txt": ".txt", "multi": "", "pdf": ".pdf"}
-        suffix = suffix_map[args.format]
+        suffix = suffix_map.get(args.format, "")
         tasks = [
             (str(img), str(out_dir / (img.stem + suffix)), args.format,
              cfg.pdf_dpi, cfg.max_pdf_pages, cfg.max_image_pixels, args.articles)

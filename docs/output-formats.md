@@ -1,7 +1,8 @@
 # Output formats
 
-Five formats, chosen with `--format` on the CLI or the `fmt` field on the API: `alto`,
-`page`, `pdf`, `txt`, and `multi`.
+Four formats, chosen with `--format` on the CLI or the `fmt` field on the API: `alto`,
+`page`, `pdf` and `txt`. Several can be asked for at once, joined by commas (`alto,page,txt`);
+`multi` is short for `alto,txt`.
 
 ## Plain text
 
@@ -326,6 +327,12 @@ Without roles every region is `paragraph`.
 `multi` produces ALTO and text from a **single OCR pass**. On the CLI `--out` becomes a stem
 (`page` → `page.alto.xml`, `page.txt`); on the API `?which=alto|txt` selects the download.
 PAGE XML is not part of `multi`.
+
+For any other set, join the formats with commas: `--format alto,page,txt` on the CLI (`--out`
+is a stem again), `fmt=alto,page,txt` on the API with `?which=alto|page|txt|pdf`, or tick them
+in the [browser app](cli.md#browser-app). Everything comes from the same OCR pass. From a PDF,
+ALTO and PAGE are one file per page; the API sends them as a
+[ZIP archive](api.md#pdf-uploads-with-alto-or-page-xml).
 
 ## Articles (beta)
 

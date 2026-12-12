@@ -24,8 +24,8 @@ tuzkaocr app [--port N] [--no-browser]
 ```
 
 Starts a small web server on `127.0.0.1` and opens it in the default browser: browse
-folders, tick pages, choose the document type and the formats (plain text, ALTO, searchable
-PDF), read, and
+folders, tick pages, choose the document type and the formats (plain text, ALTO, PAGE XML,
+searchable PDF), read, and
 view each scan next to its text. It is the [beginners' route](beginners.md#step-3-start-the-app)
 and needs no options.
 
@@ -38,9 +38,10 @@ and needs no options.
   carries a random key; requests without it, or with another `Host` header, are refused.
 - Results go to a `TuzkaOCR` folder inside the scans folder, or to a folder chosen in the
   app. When the scans folder is read-only, they go to `Documents/TuzkaOCR/<folder name>`.
-  Files are named as in batch mode: `page.txt`, `page.alto.xml`.
+  Files are named as in batch mode: `page.txt`, `page.alto.xml`, `page.page.xml`, `page.pdf`.
 - Pages are read one at a time in the app's process, with up to 4 ONNX and line threads.
-  The output is the same as `tuzkaocr page.jpg --format multi` with the same domain.
+  The output is the same as `tuzkaocr page.jpg --format multi` with the same domain, and
+  PAGE XML the same as `--format page`. Every ticked format comes from one OCR pass.
 - The document types are the built-in `print`, `handwritten` and `kramarky` domains plus
   every loaded [custom domain pack](custom-domains.md), shown with its `title` and
   `description`. Packs are read when the app starts.
@@ -49,7 +50,8 @@ and needs no options.
 
 PDF files can be selected in the app. Choosing **Searchable PDF** keeps the original PDF and
 adds a searchable text layer. For every PDF input the app also saves the combined text, which
-its preview shows. While a PDF is read the progress bar names the page in progress, and
+its preview shows. ALTO and PAGE XML from a PDF are saved once per page, as
+`scan_p0001.alto.xml` and `scan_p0001.page.xml`. While a PDF is read the progress bar names the page in progress, and
 **Stop** takes effect after that page without saving a partial result for the file.
 
 ## Single page
@@ -96,6 +98,19 @@ its preview shows. While a PDF is read the progress bar names the page in progre
 
     With `--format multi`, `--out` is a **stem** — the suffixes `.alto.xml` and `.txt` are
     appended. Both outputs come from a single OCR pass.
+
+=== "Several formats"
+
+    ```bash
+    tuzkaocr page.jpg --format alto,page,txt --out page
+    ```
+
+    ```
+    Done in 2.5s — 37 lines → page.alto.xml, page.page.xml, page.txt
+    ```
+
+    Any of `alto`, `page`, `txt` and `pdf`, joined by commas, from a single OCR pass.
+    `--out` is a stem here too.
 
 When `--out` is omitted, the output is written next to the input image with the suffix
 replaced: `page.jpg` becomes `page.alto.xml`, `page.page.xml`, `page.txt`, `page.pdf`, or ALTO
@@ -168,9 +183,9 @@ Outputs are named after each input's stem. Budget about **1.3 GiB per worker** (
 
 | Option | Default | Effect |
 |---|---|---|
-| `--out` | *derived from input* | Output file for a single input; a stem when `--format multi`; an explicit path equal to a PDF input is refused |
+| `--out` | *derived from input* | Output file for a single input; a stem when `--format multi` or a list of formats; an explicit path equal to a PDF input is refused |
 | `--out-dir` | `results` | Output directory in batch mode |
-| `--format` | `alto` | `alto`, `page` (PAGE XML), `pdf` (searchable PDF), `txt`, or `multi` (ALTO and text) |
+| `--format` | `alto` | `alto`, `page` (PAGE XML), `pdf` (searchable PDF), `txt`, `multi` (ALTO and text), or several of `alto`, `page`, `txt`, `pdf` joined by commas |
 | `--pdf-dpi` | `TUZKAOCR_PDF_DPI` or `300` | Render PDF pages at this resolution |
 | `--batch` | off | Treat the input as a directory of images and PDFs |
 

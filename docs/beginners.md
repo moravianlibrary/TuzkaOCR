@@ -121,8 +121,10 @@ If the browser does not open by itself, the terminal shows a line starting with
     | Czech kramářské tisky (broadside ballads), and nothing else | **Broadside ballads** |
 
 4. **Choose what to save.** *Plain text* is what you read; *ALTO XML* records where every
-   word sits on the page, which digital libraries and viewers need. *Searchable PDF* keeps
-   the original page and adds a hidden text layer. Keep both text and ALTO if unsure.
+   word sits on the page, which digital libraries and viewers need. *PAGE XML* also records
+   the exact shape of every line, for Transkribus, eScriptorium and archive systems
+   that ask for it. *Searchable PDF* keeps the original page and adds a hidden text layer.
+   Keep both text and ALTO if unsure.
 5. Press **Read … pages**.
 
 A bar shows the progress and the time left. The first page takes a little longer while the

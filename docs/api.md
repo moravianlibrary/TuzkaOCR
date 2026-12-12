@@ -45,7 +45,7 @@ Legacy-compatible aliases exist for older clients — see [below](#legacy-endpoi
 |---|---|---|---|
 | `image` | file | *required* | JPEG, PNG, TIFF, or PDF |
 | `domain` | string | printed | `default`, `print`, a built-in domain, or a loaded pack name |
-| `fmt` | string | `alto` | `alto`, `page`, `pdf`, `txt`, `multi` for image uploads; PDF uploads allow only `pdf` or `txt` |
+| `fmt` | string | `alto` | `alto`, `page`, `pdf`, `txt`, `multi` (ALTO and text), or several of `alto`, `page`, `txt`, `pdf` joined by commas, for example `alto,page,txt` |
 | `role_classifier` | bool | server default | `true` / `false` |
 | `articles` | bool | `false` | **Beta.** `true` also detects newspaper articles; see [getting the articles](#getting-the-articles-beta) |
 | `alto_profile` | string | server default (`ndk`) | `ndk`, `basic` |
@@ -73,8 +73,9 @@ uses a pack marked as default, when present; `print` always selects the built-in
 
 The service detects PDFs from their `%PDF-` signature, regardless of the uploaded filename.
 For a PDF upload, use `fmt=pdf` to keep the original document and add invisible searchable
-text, or `fmt=txt` for one combined text file with form-feed page separators. PDF uploads with
-`alto`, `page`, or `multi` are rejected with **400**. Encrypted, unreadable, or over-limit PDFs
+text, or `fmt=txt` for one combined text file with form-feed page separators. With `alto` or
+`page` a PDF upload gives one XML file per page, delivered as a
+[ZIP archive](#pdf-uploads-with-alto-or-page-xml). Encrypted, unreadable, or over-limit PDFs
 are rejected with **422** and a message; the page limit is `TUZKAOCR_MAX_PDF_PAGES`.
 
 ```bash
@@ -103,11 +104,13 @@ curl -s "http://localhost:8000/api/v1/status/$JOB"
   "orientation_confidence": null,
   "orientation_classifier_confidence": null,
   "orientation_method": "off",
+  "outputs": ["txt"],
   "error": null
 }
 ```
 
-`status` is `queued`, `running`, `done`, or `failed`. A low `mean_conf` flags pages worth
+`status` is `queued`, `running`, `done`, or `failed`. `outputs` lists what a finished job
+holds, as values for `?which=`: `alto`, `page`, `txt`, `pdf`, `articles`. A low `mean_conf` flags pages worth
 checking. The `orientation_*` fields report the rotation applied to make the page upright
 and how it was chosen (`off`, `classifier`, `probe` or `recheck`).
 
@@ -122,7 +125,7 @@ For `fmt=pdf`, the result is returned as `application/pdf` with a `.pdf` downloa
 The PDF retains the source pages and their image quality. The result endpoint returns
 `text/plain` for `txt` and `application/pdf` for `pdf`.
 
-### Getting both formats
+### Getting several formats
 
 With `fmt=multi` the server produces ALTO and text from one OCR pass, and `?which=`
 chooses which to download. It defaults to `alto`.
@@ -135,12 +138,42 @@ curl -o result.alto.xml "http://localhost:8000/api/v1/result/$JOB"
 curl -o result.txt      "http://localhost:8000/api/v1/result/$JOB?which=txt"
 ```
 
+For any other combination, list the formats in `fmt`, separated by commas: `alto`, `page`,
+`txt` and `pdf` in any order and number. They all come from the same OCR pass. `multi` is the
+same as `alto,txt`. `?which=` accepts `alto`, `page`, `txt` and `pdf`; without it you get the
+first of those four that the job holds. Asking for a format the job did not produce
+returns **404**.
+
+```bash
+JOB=$(curl -s -F "image=@page.jpg" -F "fmt=alto,page,txt" \
+        http://localhost:8000/api/v1/process | jq -r .job_id)
+
+curl -o result.alto.xml "http://localhost:8000/api/v1/result/$JOB?which=alto"
+curl -o result.page.xml "http://localhost:8000/api/v1/result/$JOB?which=page"
+curl -o result.txt      "http://localhost:8000/api/v1/result/$JOB?which=txt"
+```
+
+### PDF uploads with ALTO or PAGE XML
+
+ALTO and PAGE describe one page each, so a PDF upload gives one file per page. The result for
+`alto` or `page` is then a ZIP archive (`application/zip`) with `<name>_p0001.alto.xml` or
+`<name>_p0001.page.xml`, `_p0002`, … numbered as the pages of the PDF; `<name>` is the
+uploaded file name without its extension. Text and the searchable PDF stay single files.
+
+```bash
+JOB=$(curl -s -F "image=@scan.pdf" -F "fmt=page,pdf" \
+        http://localhost:8000/api/v1/process | jq -r .job_id)
+
+curl -o scan.page.zip "http://localhost:8000/api/v1/result/$JOB?which=page"
+curl -o scan.ocr.pdf  "http://localhost:8000/api/v1/result/$JOB?which=pdf"
+```
+
 ### Getting the articles (beta)
 
 With `articles=true` the job also detects newspaper articles and their titles, and
 `?which=articles` downloads them as JSON in the [articles format](output-formats.md#articles-beta).
-It needs an image upload, the print domain and `fmt=alto` or `fmt=multi`; anything else is
-rejected with `400`. It turns [line roles](output-formats.md#line-roles) on for that job.
+It needs an image upload, the print domain and `fmt=alto`, `fmt=multi` or a list that has
+`alto` and no `pdf`; anything else is rejected with `400`. It turns [line roles](output-formats.md#line-roles) on for that job.
 
 ```bash
 JOB=$(curl -s -F "image=@page.jpg" -F "articles=true" \

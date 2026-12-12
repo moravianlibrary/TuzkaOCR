@@ -126,8 +126,9 @@ Pokud se prohlížeč neotevře sám, najděte v terminálu řádek začínajíc
 
 4. **V části Uložit jako vyberte formát.** *Prostý text* je text ke čtení. *ALTO XML*
    navíc zaznamenává, kde přesně na stránce které slovo leží; ten potřebují digitální
-   knihovny a prohlížeče. *Prohledávatelné PDF* zachová původní stránku a přidá skrytou
-   textovou vrstvu. Pokud si nejste jisti, nechte zaškrtnutý text i ALTO.
+   knihovny a prohlížeče. *PAGE XML* zaznamenává i přesný tvar každého řádku; hodí se pro
+   Transkribus, eScriptorium a archivní systémy, které ho vyžadují. *Prohledávatelné PDF*
+   zachová původní stránku a přidá skrytou textovou vrstvu. Pokud si nejste jisti, nechte zaškrtnutý text i ALTO.
 5. Klikněte na **Přečíst … stran**.
 
 Ukazatel průběhu zobrazuje, kolik je hotovo a kolik času zbývá. První stránka trvá déle,

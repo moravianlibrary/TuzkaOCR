@@ -11,7 +11,9 @@ from typing import Callable, Literal, Optional
 
 
 _FMT_EXT = {"alto": ".xml", "page": ".page.xml", "txt": ".txt", "pdf": ".pdf",
-            "articles": ".articles.json"}
+            "articles": ".articles.json", "alto_zip": ".alto.zip", "page_zip": ".page.zip"}
+_WHICH_EXTS = {"alto": (".xml", ".alto.zip"), "page": (".page.xml", ".page.zip"),
+               "txt": (".txt",), "pdf": (".pdf",), "articles": (".articles.json",)}
 
 
 @dataclass
@@ -31,6 +33,14 @@ class Job:
     orientation_classifier_confidence: Optional[float] = None
     orientation_method: Optional[str] = None
     cleanup_fn: Optional[Callable[[], None]] = field(default=None, repr=False, compare=False)
+
+    @property
+    def outputs(self) -> list[str]:
+        names = []
+        for path in self.result_paths:
+            ext = path.name[len(self.id):]
+            names.extend(which for which, exts in _WHICH_EXTS.items() if ext in exts)
+        return names
 
 
 class JobStoreFull(Exception):
@@ -139,7 +149,10 @@ class JobStore:
                     if ext is None:
                         raise ValueError(f"Unknown multi-output key {key!r}")
                     p = self._results_dir / f"{job_id}{ext}"
-                    p.write_text(content, encoding="utf-8")
+                    if isinstance(content, bytes):
+                        p.write_bytes(content)
+                    else:
+                        p.write_text(content, encoding="utf-8")
                     paths.append(p)
             else:
                 p = self._results_dir / f"{job_id}{result_ext}"
@@ -170,22 +183,25 @@ class JobStore:
             return self._jobs.get(job_id)
 
     def get_result_path(self, job_id: str, which: Optional[str] = None) -> Optional[Path]:
-        target_ext = _FMT_EXT.get(which) if which else None
+        target_exts = _WHICH_EXTS.get(which, ()) if which else ()
         with self._lock:
             job = self._jobs.get(job_id)
             if job and job.result_paths:
-                if target_ext:
+                if which:
                     for p in job.result_paths:
-                        if p.name == f"{job_id}{target_ext}" and p.exists():
+                        if p.name in {f"{job_id}{ext}" for ext in target_exts} and p.exists():
                             return p
                 else:
                     for p in job.result_paths:
                         if p.exists():
                             return p
-        if target_ext:
-            p = self._results_dir / f"{job_id}{target_ext}"
-            return p if p.exists() else None
-        for ext in (".pdf", ".xml", ".page.xml", ".txt"):
+        if which:
+            for ext in target_exts:
+                p = self._results_dir / f"{job_id}{ext}"
+                if p.exists():
+                    return p
+            return None
+        for ext in (".pdf", ".xml", ".alto.zip", ".page.xml", ".page.zip", ".txt"):
             p = self._results_dir / f"{job_id}{ext}"
             if p.exists():
                 return p
@@ -233,7 +249,7 @@ class JobStore:
         cutoff_ts = time.time() - self._max_age.total_seconds()
         removed = 0
         for p in self._results_dir.iterdir():
-            if p.suffix not in (".xml", ".txt", ".pdf", ".json"):
+            if p.suffix not in (".xml", ".txt", ".pdf", ".json", ".zip"):
                 continue
             try:
                 if p.stat().st_mtime < cutoff_ts:

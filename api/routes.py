@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import io
 import json
+import re
 import tempfile
 import threading
 import time
+import zipfile
 from pathlib import Path
 from typing import Optional
 
@@ -22,12 +25,14 @@ from tuzkaocr.images import (
     read_image_dpi,
 )
 from tuzkaocr.jobs import JobInputError, JobStoreFull
-from tuzkaocr.pdf.document import is_pdf_path, process_document
+from tuzkaocr.pdf.document import is_pdf_path, parse_formats, process_document
 from tuzkaocr.pdf.reader import PdfReadError, pdf_page_count
 
 ALLOWED_FMTS = {"alto", "page", "txt", "multi", "pdf"}
 ALLOWED_ALTO_PROFILES = {"ndk", "basic"}
-ALLOWED_WHICH = {"alto", "txt", "articles"}
+ALLOWED_WHICH = {"alto", "page", "txt", "pdf", "articles"}
+_SINGLE_FMT = {("alto",): "alto", ("page",): "page", ("txt",): "txt", ("pdf",): "pdf",
+               ("alto", "txt"): "multi"}
 SPOOL_PREFIX = "tuzkaocr-upload-"
 
 router = APIRouter()
@@ -107,15 +112,41 @@ def _validate_domain(request: Request, domain: Optional[str]) -> Optional[str]:
     return domain
 
 
-def _validate_fmt(fmt: Optional[str]) -> str:
+def _validate_fmt(fmt: Optional[str]) -> tuple[Optional[str], tuple[str, ...]]:
     if fmt in (None, ""):
-        return "alto"
-    if fmt not in ALLOWED_FMTS:
+        fmt = "alto"
+    try:
+        formats = parse_formats(fmt)
+    except ValueError:
         raise HTTPException(
             status_code=400,
-            detail=f"Unknown fmt '{fmt}'. Allowed: {sorted(ALLOWED_FMTS)}",
+            detail=(f"Unknown fmt '{fmt}'. Allowed: {sorted(ALLOWED_FMTS)}, or several of "
+                    "alto, page, txt, pdf joined by commas"),
         )
-    return fmt
+    return _SINGLE_FMT.get(formats), formats
+
+
+def _bundle_outputs(outputs: dict, stem: str, per_page: bool) -> dict:
+    content = {}
+    for kind in ("alto", "page"):
+        suffix = f".{kind}.xml"
+        files = {name: value for name, value in outputs.items() if name.endswith(suffix)}
+        if not files:
+            continue
+        if not per_page:
+            content[kind] = next(iter(files.values()))
+            continue
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, value in sorted(files.items()):
+                number = re.search(r"_p(\d+)" + re.escape(suffix) + "$", name).group(1)
+                archive.writestr(f"{stem}_p{number}{suffix}", value)
+        content[f"{kind}_zip"] = buffer.getvalue()
+    for kind in ("txt", "pdf"):
+        for name, value in outputs.items():
+            if name.endswith(f".{kind}"):
+                content[kind] = value
+    return content
 
 
 def _validate_alto_profile(profile: Optional[str]) -> Optional[str]:
@@ -234,7 +265,7 @@ def _submit(request: Request, spool_path: Path, page_id: str,
             showthrough: Optional[bool] = None,
             articles: Optional[bool] = None) -> str:
     domain = _validate_domain(request, domain)
-    fmt = _validate_fmt(fmt)
+    fmt, formats = _validate_fmt(fmt)
     alto_profile = _validate_alto_profile(alto_profile)
     physical_img_nr = _validate_physical_img_nr(physical_img_nr)
     orientation = _validate_orientation(orientation)
@@ -248,10 +279,11 @@ def _submit(request: Request, spool_path: Path, page_id: str,
     is_pdf = is_pdf_path(spool_path)
     articles = articles is True
     if articles:
-        if fmt not in {"alto", "multi"} or is_pdf:
+        if "alto" not in formats or "pdf" in formats or is_pdf:
             raise HTTPException(
                 status_code=400,
-                detail="articles=true needs an image upload and fmt=alto or fmt=multi",
+                detail=("articles=true needs an image upload and fmt=alto, fmt=multi or a "
+                        "list with alto and without pdf"),
             )
         if request.app.state.domains.resolve(domain).base != "print":
             raise HTTPException(
@@ -259,11 +291,6 @@ def _submit(request: Request, spool_path: Path, page_id: str,
                 detail="articles=true works only with the print domain",
             )
     if is_pdf:
-        if fmt not in {"pdf", "txt"}:
-            raise HTTPException(
-                status_code=400,
-                detail="PDF uploads support only fmt=pdf or fmt=txt",
-            )
         try:
             page_count = pdf_page_count(spool_path)
         except PdfReadError as exc:
@@ -276,10 +303,10 @@ def _submit(request: Request, spool_path: Path, page_id: str,
             )
 
     who = f"[{caller}] " if caller else ""
-    print(f"{who}submitted job for {page_id!r} domain={domain or 'default'} fmt={fmt}", flush=True)
+    print(f"{who}submitted job for {page_id!r} domain={domain or 'default'} fmt={fmt or ','.join(formats)}", flush=True)
 
     def work():
-        if not is_pdf and fmt != "pdf":
+        if not is_pdf and "pdf" not in formats:
             try:
                 img = decode_image_path(spool_path, max_image_pixels)
                 orientation_image = (
@@ -289,8 +316,9 @@ def _submit(request: Request, spool_path: Path, page_id: str,
                 )
             except ImageDecodeError as exc:
                 raise JobInputError(str(exc)) from exc
-            content, metadata = processor.process(img, page_id=page_id, fmt=fmt,
-                                     articles=articles,
+            combined = {} if fmt else {"with_page": True}
+            content, metadata = processor.process(img, page_id=page_id, fmt=fmt or "multi",
+                                     articles=articles, **combined,
                                      role_classifier=role_classifier, with_meta=True,
                                      source_file=page_id,
                                      source_identifier=source_identifier,
@@ -302,6 +330,8 @@ def _submit(request: Request, spool_path: Path, page_id: str,
                                      contrast=contrast,
                                      showthrough=showthrough,
                                      _orientation_image=orientation_image)
+            if not fmt:
+                content = {key: content[key] for key in formats}
             if articles:
                 detected = json.dumps(metadata.pop("articles"), ensure_ascii=False, indent=1)
                 content = ({**content, "articles": detected} if isinstance(content, dict)
@@ -311,7 +341,7 @@ def _submit(request: Request, spool_path: Path, page_id: str,
             result = process_document(
                 spool_path,
                 processor,
-                fmt,
+                list(formats),
                 pdf_dpi=request.app.state.config.pdf_dpi,
                 max_pdf_pages=request.app.state.config.max_pdf_pages,
                 max_image_pixels=max_image_pixels,
@@ -329,7 +359,10 @@ def _submit(request: Request, spool_path: Path, page_id: str,
             )
         except (ImageDecodeError, PdfReadError) as exc:
             raise JobInputError(str(exc)) from exc
-        content = next(iter(result.outputs.values()))
+        if fmt in ("pdf", "txt"):
+            content = next(iter(result.outputs.values()))
+        else:
+            content = _bundle_outputs(result.outputs, Path(page_id).stem or "page", is_pdf)
         return content, result.metadata
 
     result_ext = {"txt": ".txt", "page": ".page.xml", "pdf": ".pdf"}.get(fmt, ".xml")
@@ -503,6 +536,7 @@ async def get_status(job_id: str, request: Request, caller_name: Optional[str] =
         "orientation_confidence": job.orientation_confidence,
         "orientation_classifier_confidence": job.orientation_classifier_confidence,
         "orientation_method": job.orientation_method,
+        "outputs":     job.outputs,
         "error":       job.error,
     }
 
@@ -526,6 +560,8 @@ def _result_response(store, job_id: str, which: Optional[str] = None) -> Respons
         raise HTTPException(status_code=404, detail="Result not found")
     if path.suffix.lower() == ".pdf":
         return FileResponse(path, media_type="application/pdf", filename=path.name)
+    if path.suffix.lower() == ".zip":
+        return FileResponse(path, media_type="application/zip", filename=path.name)
     content = path.read_text(encoding="utf-8")
     media_type = {".txt": "text/plain; charset=utf-8",
                   ".json": "application/json; charset=utf-8"}.get(path.suffix, "text/xml; charset=utf-8")

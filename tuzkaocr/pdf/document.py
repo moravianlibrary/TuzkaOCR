@@ -40,9 +40,15 @@ def _requested_formats(formats: str | list[str] | tuple[str, ...]) -> set[str]:
             raise ValueError(f"Unknown output format {value!r}")
     if not expanded:
         raise ValueError("At least one output format is required")
-    if "page" in expanded and len(expanded) != 1:
-        raise ValueError("The page format cannot be combined with another output format")
     return expanded
+
+
+def parse_formats(value: str) -> tuple[str, ...]:
+    names = [part.strip().lower() for part in str(value).split(",")]
+    if not all(names):
+        raise ValueError(f"Unknown output format {value!r}")
+    requested = _requested_formats(names)
+    return tuple(name for name in ("alto", "page", "txt", "pdf") if name in requested)
 
 
 def _base_path(input_path: Path, output_path: str | Path | None) -> Path:
@@ -266,12 +272,16 @@ def process_document(input_path: str | Path, processor, formats: str | list[str]
                 )
                 page_pages.append((page.page_number, page_result))
             else:
+                if "page" in requested:
+                    page_options["with_page"] = True
                 page_result, meta = processor.process(
                     page.image, page_id=page_id, fmt="multi", source_file=source_label,
                     dpi=page.dpi, with_meta=True, **page_options,
                 )
                 alto_pages.append((page.page_number, page_result["alto"]))
                 text_pages.append(page_result["txt"])
+                if "page" in requested:
+                    page_pages.append((page.page_number, page_result["page"]))
             page_metadata.append(meta)
             if "pdf" in requested:
                 pdf_pages.append({"page_number": page.page_number,
@@ -296,12 +306,14 @@ def process_document(input_path: str | Path, processor, formats: str | list[str]
             image = decode_image_path(path, max_image_pixels)
         if requested == {"page"}:
             selected = "page"
-        elif "pdf" in requested or len(requested & {"alto", "txt"}) > 1:
+        elif "pdf" in requested or "page" in requested or len(requested & {"alto", "txt"}) > 1:
             selected = "multi"
         elif "alto" in requested:
             selected = "alto"
         else:
             selected = "txt"
+        if selected == "multi" and "page" in requested:
+            options["with_page"] = True
         result = processor.process_file(path, fmt=selected, with_meta=True,
                                         source_file=source_label, **options)
         result, meta = result
@@ -311,6 +323,8 @@ def process_document(input_path: str | Path, processor, formats: str | list[str]
         elif selected == "multi":
             alto_pages.append((1, result["alto"]))
             text_pages.append(result["txt"])
+            if "page" in requested:
+                page_pages.append((1, result["page"]))
         elif selected == "alto":
             alto_pages.append((1, result))
         elif selected == "txt":

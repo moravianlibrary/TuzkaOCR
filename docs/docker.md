@@ -114,7 +114,9 @@ docker compose run --rm --no-deps \
   --workers 2
 ```
 
-Results land in `./results` on the host.
+Results land in `./results` on the host. Use `--format alto,page,txt` to write ALTO, PAGE XML
+and text for every page in one pass; the service in the container accepts the same lists in
+`fmt` (see the [HTTP API](api.md#getting-several-formats)).
 
 ## Operational notes
 

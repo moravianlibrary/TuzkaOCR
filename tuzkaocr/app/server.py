@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlparse
 STATIC = Path(__file__).resolve().parent / "static"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".pdf"}
 RESULTS_DIRNAME = "TuzkaOCR"
+FORMAT_SUFFIXES = {"txt": ".txt", "alto": ".alto.xml", "page": ".page.xml", "pdf": ".pdf"}
 BUILTIN_MATERIALS = ("print", "handwritten", "kramarky")
 
 
@@ -137,7 +138,7 @@ def _done_stems(out_dir: Path, source_dir: Path | None = None) -> set[str]:
             pass
     try:
         for name in os.listdir(out_dir):
-            for suffix in (".alto.xml", ".txt", ".pdf"):
+            for suffix in (".alto.xml", ".page.xml", ".txt", ".pdf"):
                 if name.endswith(suffix):
                     if suffix == ".pdf" and name in source_pdfs and not name.endswith(".ocr.pdf"):
                         break
@@ -266,6 +267,17 @@ def read_result_text(image: Path, out_dir: Path) -> str | None:
             words = [el.get("CONTENT", "") for el in line if el.tag.endswith("String")]
             lines.append(" ".join(w for w in words if w))
         return "\n".join(lines)
+    page = out_dir / f"{stem}.page.xml"
+    if page.is_file():
+        regions = []
+        for region in ET.parse(page).iter():
+            if not region.tag.endswith("}TextRegion"):
+                continue
+            for equiv in region:
+                if equiv.tag.endswith("}TextEquiv"):
+                    regions.append("".join(el.text or "" for el in equiv
+                                           if el.tag.endswith("}Unicode")))
+        return "\n\n".join(regions)
     return None
 
 
@@ -395,10 +407,11 @@ class Engine:
                 from tuzkaocr.pdf.document import is_pdf_path, process_document
                 formats = list(job.formats)
                 is_pdf = is_pdf_path(image)
-                if not is_pdf and "pdf" not in formats:
-                    fmt = "multi" if set(formats) == {"txt", "alto"} else formats[0]
+                if not is_pdf and (len(formats) == 1 and formats[0] != "pdf"
+                                   or set(formats) == {"txt", "alto"}):
+                    fmt = "multi" if len(formats) > 1 else formats[0]
                     target = out_dir / (stem if fmt == "multi" else
-                                        stem + {"txt": ".txt", "alto": ".alto.xml"}[fmt])
+                                        stem + FORMAT_SUFFIXES[fmt])
                     result, meta = processor.process_file(image, out_path=target, fmt=fmt,
                                                           with_meta=True)
                     text = result["txt"] if isinstance(result, dict) else (
@@ -406,9 +419,8 @@ class Engine:
                 else:
                     if is_pdf and "txt" not in formats:
                         formats.append("txt")
-                    suffixes = {"txt": ".txt", "alto": ".alto.xml",
-                                "page": ".page.xml", "pdf": ".pdf"}
-                    target = (out_dir / (stem + suffixes[formats[0]]) if len(formats) == 1
+                    target = (out_dir / (stem + FORMAT_SUFFIXES[formats[0]])
+                              if len(formats) == 1
                               else out_dir / stem)
 
                     def progress(index, pages, page_number, elapsed):
@@ -559,7 +571,9 @@ def make_handler(app: App):
                 if route == "start":
                     folder = Path(body["folder"])
                     files = [f for f in body.get("files", []) if isinstance(f, str)]
-                    formats = [f for f in body.get("formats", []) if f in ("txt", "alto", "pdf")]
+                    formats = list(dict.fromkeys(
+                        f for f in body.get("formats", [])
+                        if isinstance(f, str) and f in FORMAT_SUFFIXES))
                     material = body.get("material") or app.engine.default_material()
                     custom = body.get("output") or None
                     if custom is not None and (not isinstance(custom, str)

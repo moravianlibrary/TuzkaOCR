@@ -639,9 +639,12 @@ class PageProcessor:
                 contrast: Optional[str] = None,
                 showthrough: Optional[bool] = None,
                 articles: bool = False,
+                with_page: bool = False,
                 _orientation_image: Optional[np.ndarray] = None):
         if articles and fmt not in ("alto", "multi"):
             raise ValueError("article detection needs fmt 'alto' or 'multi'")
+        if with_page and fmt != "multi":
+            raise ValueError("with_page needs fmt 'multi'")
         img_h, img_w, blocks, mean_conf, img_scale, orientation_meta = self._run(
             img_bgr, height_scale=height_scale,
             role_classifier=True if articles else role_classifier,
@@ -656,7 +659,8 @@ class PageProcessor:
         text = _blocks_to_text(blocks)
         profile = profile or cfg.alto_profile
         language = None
-        if fmt == "page" or (fmt != "txt" and profile == "ndk"):
+        alto_language = fmt != "txt" and profile == "ndk"
+        if fmt == "page" or with_page or alto_language:
             language = (cfg.alto_lang or "").strip() or self._detect_language(text)
         alto_kwargs = dict(
             software_name=_models.display_name(self._ocr_model_path),
@@ -667,7 +671,7 @@ class PageProcessor:
             page_confidence=mean_conf,
             physical_img_nr=physical_img_nr,
             pre_operations=orientation_meta.pop("pre_operations", None),
-            language=language,
+            language=language if alto_language else None,
             dpi=((cfg.alto_dpi or None) or dpi
                  or dpi_from_page_width(img_w, cfg.alto_page_width_mm)),
             agency=(cfg.alto_agency or "").strip() or None,
@@ -689,6 +693,8 @@ class PageProcessor:
                 "alto": build_alto(page_id, img_h, img_w, blocks, **alto_kwargs),
                 "txt":  text,
             }
+            if with_page:
+                content["page"] = build_page_xml(page_id, img_h, img_w, blocks, **page_kwargs)
         elif fmt == "txt":
             content = text
         elif fmt == "page":
@@ -720,7 +726,8 @@ class PageProcessor:
                      role_classifier: Optional[bool] = None,
                      profile: Optional[str] = None,
                      showthrough: Optional[bool] = None,
-                     articles: bool = False):
+                     articles: bool = False,
+                     with_page: bool = False):
         img_path = Path(image_path)
         img = decode_image_path(img_path)
         orientation_mode = orientation if orientation is not None else self.config.orientation
@@ -730,6 +737,7 @@ class PageProcessor:
         result = self.process(img, page_id=img_path.stem, fmt=fmt,
                               with_meta=with_meta or articles,
                               articles=articles,
+                              with_page=with_page,
                               role_classifier=role_classifier,
                               source_file=source_file or img_path.name,
                               source_identifier=source_identifier,
@@ -754,7 +762,7 @@ class PageProcessor:
         if out_path is not None:
             if isinstance(result, dict):
                 stem = _strip_multi_suffix(Path(out_path))
-                _MULTI_SUFFIX = {"alto": ".alto.xml", "txt": ".txt"}
+                _MULTI_SUFFIX = {"alto": ".alto.xml", "txt": ".txt", "page": ".page.xml"}
                 for key, content in result.items():
                     Path(f"{stem}{_MULTI_SUFFIX[key]}").write_text(content, encoding="utf-8")
             else:
@@ -765,7 +773,7 @@ class PageProcessor:
 
 def _strip_multi_suffix(p: Path) -> str:
     name = p.name
-    for suf in (".alto.xml", ".xml", ".txt"):
+    for suf in (".alto.xml", ".page.xml", ".xml", ".txt"):
         if name.endswith(suf):
             return str(p.parent / name[:-len(suf)])
     return str(p)
