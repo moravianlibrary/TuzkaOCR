@@ -79,6 +79,7 @@ class Config:
     short_cleanup:       bool  = field(default_factory=lambda: _env("SHORT_CLEANUP", True))
     
     cpu_mem_arena: bool = field(default_factory=lambda: _env("CPU_MEM_ARENA", True))
+    thread_spinning: bool = field(default_factory=lambda: _env("THREAD_SPINNING", False))
 
     role_classifier: bool = field(default_factory=lambda: _env("ROLE_CLASSIFIER", False))
     role_model:      str  = field(default_factory=lambda: _env("ROLE_MODEL", "role-H5.onnx"))

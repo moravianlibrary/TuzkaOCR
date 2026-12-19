@@ -62,7 +62,7 @@ class LayoutDetector:
     def __init__(self, model_path: str | Path, device: str = "cpu", threads: int = 4,
                  cpu_mem_arena: bool = True, column_split: bool = False,
                  reading_order: str = "basic", large_text: bool = False,
-                 short_marks: bool = False):
+                 short_marks: bool = False, thread_spinning: bool = True):
         self.short_marks = short_marks
         self.column_split = column_split
         self.reading_order = reading_order
@@ -71,6 +71,8 @@ class LayoutDetector:
         opts.intra_op_num_threads = threads
         opts.inter_op_num_threads = max(1, threads // 2)
         opts.enable_cpu_mem_arena = cpu_mem_arena
+        if not thread_spinning:
+            opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
 
         if device == "cuda":
             providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]

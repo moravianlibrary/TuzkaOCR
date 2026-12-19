@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import cv2
@@ -45,6 +46,25 @@ def decode_gray_image_path(path: str | Path) -> np.ndarray:
     if img is None:
         raise ImageDecodeError("Cannot decode image")
     return img
+
+
+def gray_percentiles(gray: np.ndarray, percents: tuple[float, ...]) -> list[float]:
+    if gray.dtype != np.uint8 or gray.size == 0:
+        return [float(np.percentile(gray, q)) for q in percents]
+    cumulative = np.cumsum(np.bincount(gray.reshape(-1), minlength=256))
+    last = int(cumulative[-1]) - 1
+    values = []
+    for q in percents:
+        position = last * (q / 100.0)
+        index = math.floor(position)
+        fraction = position - index
+        lower = float(np.searchsorted(cumulative, index, side="right"))
+        upper = float(np.searchsorted(cumulative, min(last, index + 1), side="right"))
+        if fraction >= 0.5:
+            values.append(upper - (upper - lower) * (1.0 - fraction))
+        else:
+            values.append(lower + (upper - lower) * fraction)
+    return values
 
 
 def _plausible(value: float | None, minimum: int = _MIN_DPI) -> int | None:

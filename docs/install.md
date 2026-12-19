@@ -15,7 +15,7 @@
 | Network | None at runtime — models ship inside the package |
 
 Install into a virtual environment. `onnxruntime` and `opencv-python-headless` are pinned
-exactly because they determine the OCR output; `numpy`, `scipy` and `pyyaml` follow your
+exactly because they determine the OCR output; `numpy` and `pyyaml` follow your
 Python version. `requirements.txt` pins the exact set the Docker image is built with,
 which installs on Python 3.11 to 3.13.
 

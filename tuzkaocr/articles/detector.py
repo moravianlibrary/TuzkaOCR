@@ -20,13 +20,16 @@ _MASKED = -1e4
 
 class ArticleDetector:
 
-    def __init__(self, model_dir: str | Path, threads: int = 4, cpu_mem_arena: bool = True):
+    def __init__(self, model_dir: str | Path, threads: int = 4, cpu_mem_arena: bool = True,
+                 thread_spinning: bool = True):
         model_dir = Path(model_dir)
         meta = json.loads((model_dir / "meta.json").read_text(encoding="utf-8"))
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = threads
         opts.inter_op_num_threads = 1
         opts.enable_cpu_mem_arena = cpu_mem_arena
+        if not thread_spinning:
+            opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
 
         def load(name):
             return ort.InferenceSession(str(model_dir / name), sess_options=opts,

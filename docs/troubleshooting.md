@@ -38,10 +38,10 @@
     - **This folder cannot be opened** — the account running the app has no read
       permission for the folder.
 
-??? failure "`pip install` tries to build scipy or numpy, or asks for gfortran or a Fortran compiler"
+??? failure "`pip install` tries to build numpy, or asks for a compiler"
     Your Python is too new. TuzkaOCR supports Python 3.11 to 3.14; on 3.15 no ready-made
     packages exist, so pip falls back to compiling them from source and fails. Do not
-    install a Fortran compiler — it only moves the failure to the next package. Either
+    install a compiler — it only moves the failure to the next package. Either
     [install with the one-line installer](install.md#install-with-uv), which fetches a
     supported Python itself, or
     [install Python 3.14](beginners.md#install-python), create the virtual environment with

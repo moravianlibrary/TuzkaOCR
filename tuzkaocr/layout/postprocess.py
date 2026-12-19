@@ -4,11 +4,12 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 import cv2
 import numpy as np
-from scipy import ndimage as ndi
 
 from .reading_order import order_page, reorder_page
 
 _GUTTER_SUPPORT = 4
+_NMS_KERNEL = np.ones((5, 1), np.uint8)
+_BOX_WEIGHT = float(np.float32(1.0 / 9.0))
 MARK_LOW = 0.05
 MARK_PEAK = 0.05
 MARK_END = 0.20
@@ -36,11 +37,12 @@ class Region:
 def _resample_baseline(xs: np.ndarray, ys: np.ndarray, max_pts: int = 10):
     if xs.size == 0:
         return None
-    order = np.argsort(xs, kind="stable")
+    order = np.lexsort((ys, xs))
     xs, ys = xs[order], ys[order]
     bounds = np.concatenate(([0], np.flatnonzero(np.diff(xs)) + 1, [xs.size]))
-    ux = xs[bounds[:-1]]
-    uy = np.array([np.median(ys[bounds[i]:bounds[i + 1]]) for i in range(len(ux))])
+    starts, counts = bounds[:-1], np.diff(bounds)
+    ux = xs[starts]
+    uy = (ys[starts + (counts - 1) // 2] + ys[starts + counts // 2]) / 2.0
     n = ux.size
     if n < 2:
         return None
@@ -98,16 +100,21 @@ def _line_x_range(ln: TextLine) -> Tuple[int, int]:
     return (min(xs), max(xs)) if xs else (0, 0)
 
 
+def _height_and_peak_maps(maps: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    asc_map = cv2.dilate(np.ascontiguousarray(maps[:, :, 0]), _NMS_KERNEL)
+    desc_map = cv2.dilate(np.ascontiguousarray(maps[:, :, 1]), _NMS_KERNEL)
+    base = cv2.boxFilter(np.ascontiguousarray(maps[:, :, 2], dtype=np.float32), cv2.CV_64F, (3, 3),
+                         normalize=False, borderType=cv2.BORDER_REFLECT)
+    base = (base * _BOX_WEIGHT).astype(np.float32)
+    dil = cv2.dilate(base, _NMS_KERNEL)
+    return asc_map, desc_map, base * (base >= dil - 1e-6)
+
+
 def _extract_lines(maps: np.ndarray, threshold: float = 0.25,
                    endpoint_weight: float = 1.0,
                    vertical_connection_range: int = 3) -> List[TextLine]:
     H, W = maps.shape[:2]
-    asc_map = ndi.grey_dilation(maps[:, :, 0], size=(5, 1))
-    desc_map = ndi.grey_dilation(maps[:, :, 1], size=(5, 1))
-
-    base = ndi.convolve(maps[:, :, 2].astype(np.float32), np.ones((3, 3), np.float32) / 9.0)
-    dil = ndi.grey_dilation(base, size=(5, 1))
-    nms = base * (base >= dil - 1e-6)
+    asc_map, desc_map, nms = _height_and_peak_maps(maps)
     binary = ((nms - endpoint_weight * maps[:, :, 3]) > threshold).astype(np.uint8)
     if int(binary.sum()) == 0:
         return []
@@ -143,12 +150,8 @@ def _extract_lines(maps: np.ndarray, threshold: float = 0.25,
 def _short_mark_candidates(maps: np.ndarray, lines: List[TextLine],
                            low: float = MARK_LOW) -> List[Tuple[TextLine, dict]]:
     H, W = maps.shape[:2]
-    asc_map = ndi.grey_dilation(maps[:, :, 0], size=(5, 1))
-    desc_map = ndi.grey_dilation(maps[:, :, 1], size=(5, 1))
+    asc_map, desc_map, nms = _height_and_peak_maps(maps)
     end_map = maps[:, :, 3]
-    base = ndi.convolve(maps[:, :, 2].astype(np.float32), np.ones((3, 3), np.float32) / 9.0)
-    dil = ndi.grey_dilation(base, size=(5, 1))
-    nms = base * (base >= dil - 1e-6)
     weak = (nms > low).astype(np.uint8)
     heights = [max(1.0, ln.heights[0] + ln.heights[1]) for ln in lines]
     median_h = float(np.median(heights)) if heights else 12.0

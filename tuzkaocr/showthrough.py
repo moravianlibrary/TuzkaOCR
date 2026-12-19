@@ -4,6 +4,7 @@ from typing import List, Optional, Sequence
 
 import numpy as np
 
+from .images import gray_percentiles
 from .ocr.recognizer import LineResult
 
 LINE_REL = 0.5
@@ -14,7 +15,8 @@ MIN_RUN_CHARS = 2
 
 
 def ink_contrast(gray: np.ndarray) -> float:
-    return float(np.percentile(gray, 90) - np.percentile(gray, 3))
+    high, low = gray_percentiles(gray, (90.0, 3.0))
+    return float(high - low)
 
 
 def _has_alnum(text: str) -> bool:

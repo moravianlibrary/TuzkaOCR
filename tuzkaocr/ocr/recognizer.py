@@ -27,17 +27,16 @@ class LineResult(NamedTuple):
 def _greedy_ctc(logits: np.ndarray, chars: List[str]) -> LineResult:
     best = logits.argmax(axis=-1)
 
-    m = logits.max(axis=-1, keepdims=True)
-    probs = np.exp(logits - m)
+    previous = np.concatenate(([0], best[:-1]))
+    frames = np.flatnonzero((best != 0) & (best != previous))
+    rows = logits[frames]
+    probs = np.exp(rows - rows.max(axis=-1, keepdims=True))
     probs /= probs.sum(axis=-1, keepdims=True)
-    pmax = probs.max(axis=-1)
 
-    events: List[Tuple[str, int, float]] = []
-    prev = 0
-    for t, idx in enumerate(best):
-        if idx != 0 and idx != prev:
-            events.append((chars[idx - 1], t, float(pmax[t])))
-        prev = idx
+    events: List[Tuple[str, int, float]] = [
+        (chars[idx - 1], t, p)
+        for idx, t, p in zip(best[frames].tolist(), frames.tolist(), probs.max(axis=-1).tolist())
+    ]
 
     transcription = "".join(char for char, _, _ in events)
     confidence = float(np.mean([p for _, _, p in events])) if events else 0.0
@@ -71,11 +70,14 @@ def _greedy_ctc(logits: np.ndarray, chars: List[str]) -> LineResult:
     return LineResult(transcription, word_spans, confidence)
 
 
-def _session_options(threads: int, cpu_mem_arena: bool) -> ort.SessionOptions:
+def _session_options(threads: int, cpu_mem_arena: bool,
+                     thread_spinning: bool = True) -> ort.SessionOptions:
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = threads
     opts.inter_op_num_threads = max(1, threads // 2)
     opts.enable_cpu_mem_arena = cpu_mem_arena
+    if not thread_spinning:
+        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
     return opts
 
 
@@ -138,12 +140,13 @@ def _validate_vocab_class_count(class_count: int, model_path: str | Path,
 class OnnxRecognizer:
     def __init__(self, model_path: str | Path, vocab_path: str | Path | None = None,
                  device: str = "cpu", threads: int = 4, max_width: int = 1600,
-                 cpu_mem_arena: bool = True):
+                 cpu_mem_arena: bool = True, thread_spinning: bool = True):
         self.chars, _ = load_vocab(vocab_path)
         self.max_width = max_width
 
         self.session = ort.InferenceSession(
-            str(model_path), sess_options=_session_options(threads, cpu_mem_arena),
+            str(model_path),
+            sess_options=_session_options(threads, cpu_mem_arena, thread_spinning),
             providers=_providers(device)
         )
         self._input_name = self.session.get_inputs()[0].name
@@ -196,22 +199,25 @@ def _require_style_model(path: Path) -> None:
 class PageStyleRecognizer(OnnxRecognizer):
     def __init__(self, model_path: str | Path, vocab_path: str | Path | None = None,
                  device: str = "cpu", threads: int = 4, max_width: int = 1600,
-                 cpu_mem_arena: bool = True, style_path: str | Path | None = None):
-        super().__init__(model_path, vocab_path, device, threads, max_width, cpu_mem_arena)
+                 cpu_mem_arena: bool = True, style_path: str | Path | None = None,
+                 thread_spinning: bool = True):
+        super().__init__(model_path, vocab_path, device, threads, max_width, cpu_mem_arena,
+                         thread_spinning)
         self._initialize_style_model(
-            model_path, vocab_path, device, threads, cpu_mem_arena, style_path
+            model_path, vocab_path, device, threads, cpu_mem_arena, style_path, thread_spinning
         )
 
     def _initialize_style_model(self, model_path: str | Path,
                                 vocab_path: str | Path | None,
                                 device: str, threads: int, cpu_mem_arena: bool,
-                                style_path: str | Path | None) -> None:
+                                style_path: str | Path | None,
+                                thread_spinning: bool = True) -> None:
         resolved_style_path = (Path(style_path) if style_path is not None
                                else _style_model_path(model_path))
         _require_style_model(resolved_style_path)
         self.style_session = ort.InferenceSession(
             str(resolved_style_path),
-            sess_options=_session_options(threads, cpu_mem_arena),
+            sess_options=_session_options(threads, cpu_mem_arena, thread_spinning),
             providers=_providers(device),
         )
         style_shape = self.style_session.get_outputs()[0].shape
@@ -231,11 +237,12 @@ class PageStyleRecognizer(OnnxRecognizer):
                          model_path: str | Path,
                          vocab_path: str | Path | None,
                          device: str, threads: int, cpu_mem_arena: bool,
-                         style_path: str | Path | None = None) -> PageStyleRecognizer:
+                         style_path: str | Path | None = None,
+                         thread_spinning: bool = True) -> PageStyleRecognizer:
         instance = cls.__new__(cls)
         instance.__dict__.update(recognizer.__dict__)
         instance._initialize_style_model(
-            model_path, vocab_path, device, threads, cpu_mem_arena, style_path
+            model_path, vocab_path, device, threads, cpu_mem_arena, style_path, thread_spinning
         )
         return instance
 
@@ -294,13 +301,15 @@ class PageStyleRecognizer(OnnxRecognizer):
 
 def create_recognizer(model_path: str | Path, vocab_path: str | Path | None = None,
                       device: str = "cpu", threads: int = 4, max_width: int = 1600,
-                      cpu_mem_arena: bool = True) -> OnnxRecognizer:
+                      cpu_mem_arena: bool = True,
+                      thread_spinning: bool = True) -> OnnxRecognizer:
     recognizer = OnnxRecognizer(
-        model_path, vocab_path, device, threads, max_width, cpu_mem_arena
+        model_path, vocab_path, device, threads, max_width, cpu_mem_arena, thread_spinning
     )
     input_names = {item.name for item in recognizer.session.get_inputs()}
     if {"style", "has_style"}.issubset(input_names):
         return PageStyleRecognizer._from_recognizer(
-            recognizer, model_path, vocab_path, device, threads, cpu_mem_arena
+            recognizer, model_path, vocab_path, device, threads, cpu_mem_arena,
+            thread_spinning=thread_spinning
         )
     return recognizer

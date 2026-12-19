@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 import json
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +15,8 @@ import numpy as np
 from . import _models
 from .config import Config
 from .domains import combined_version
-from .images import decode_gray_image_path, decode_image_path, dpi_from_page_width, read_image_dpi
+from .images import (decode_gray_image_path, decode_image_path, dpi_from_page_width,
+                     gray_percentiles, read_image_dpi)
 from .layout.detector import LayoutDetector
 from .layout.large_text import stretch_crop
 from .lang import LanguageDetector
@@ -38,6 +40,7 @@ class _LineInput:
 
 _TARGET_H      = 40
 _BACKBONE_STRIDE = 2
+_PERSPECTIVE_EPS = 2.220446049250313e-16
 _MARK_MAX_CHARS = 4
 _MARK_MIN_CONF = 0.8
 _WEAK_MAX_CHARS = 2
@@ -106,16 +109,20 @@ def _extract_crop(img_bgr: np.ndarray, baseline: list, asc: float, desc: float,
 
 def _bbox_from_quad(x1: float, y1: float, x2: float, y2: float,
                     M: np.ndarray) -> Tuple[int, int, int, int]:
-    corners = np.array(
-        [[x1, y1], [x2, y1], [x2, y2], [x1, y2]],
-        dtype=np.float64,
-    ).reshape(-1, 1, 2)
-    orig = cv2.perspectiveTransform(corners, M).reshape(-1, 2)
-    x_min = int(np.floor(orig[:, 0].min()))
-    y_min = int(np.floor(orig[:, 1].min()))
-    x_max = int(np.ceil(orig[:, 0].max()))
-    y_max = int(np.ceil(orig[:, 1].max()))
-    return x_min, y_min, x_max - x_min, y_max - y_min
+    m00, m01, m02, m10, m11, m12, m20, m21, m22 = M.ravel().tolist()
+    xs, ys = [], []
+    for x, y in ((x1, y1), (x2, y1), (x2, y2), (x1, y2)):
+        w = x * m20 + y * m21 + m22
+        if abs(w) > _PERSPECTIVE_EPS:
+            w = 1.0 / w
+            xs.append((x * m00 + y * m01 + m02) * w)
+            ys.append((x * m10 + y * m11 + m12) * w)
+        else:
+            xs.append(0.0)
+            ys.append(0.0)
+    x_min = math.floor(min(xs))
+    y_min = math.floor(min(ys))
+    return x_min, y_min, math.ceil(max(xs)) - x_min, math.ceil(max(ys)) - y_min
 
 
 def _word_bbox(t_start: int, t_end: int, crop_w: int,
@@ -128,24 +135,21 @@ def _word_bbox(t_start: int, t_end: int, crop_w: int,
 def _ink_end_frame(gray: np.ndarray, t_last: int) -> int:
     width = gray.shape[1]
     start = min(max(0, t_last * _BACKBONE_STRIDE), width - 1)
-    low = float(np.percentile(gray, 2))
-    median = float(np.median(gray))
+    low, median = gray_percentiles(gray, (2.0, 50.0))
     if median - low < 40:
         return t_last
     dark = (gray[:, start:] < (low + median) / 2.0).sum(axis=0) >= 2
     max_gap = max(4, _TARGET_H // 5)
-    end = None
-    gap = 0
-    for offset, has_ink in enumerate(dark):
-        if has_ink:
-            end = offset
-            gap = 0
-        else:
-            gap += 1
-            if gap > max_gap:
-                break
-    if end is None:
+    ink = np.flatnonzero(dark)
+    if ink.size == 0:
         return t_last
+    breaks = np.flatnonzero(np.diff(ink, prepend=-1) - 1 > max_gap)
+    if breaks.size == 0:
+        end = int(ink[-1])
+    elif breaks[0] == 0:
+        return t_last
+    else:
+        end = int(ink[breaks[0] - 1])
     return max(t_last, (start + end) // _BACKBONE_STRIDE)
 
 
@@ -402,6 +406,7 @@ class PageProcessor:
             device=device_str,
             threads=config.ocr_threads,
             cpu_mem_arena=config.cpu_mem_arena,
+            thread_spinning=config.thread_spinning,
             column_split=getattr(config, "column_split", False),
             reading_order=getattr(config, "reading_order", "basic"),
             large_text=getattr(config, "large_text", False),
@@ -414,6 +419,7 @@ class PageProcessor:
             threads=config.ocr_threads,
             max_width=config.max_width,
             cpu_mem_arena=config.cpu_mem_arena,
+            thread_spinning=config.thread_spinning,
         )
         self._ocr_model_path = ocr_path
         self._layout_model_path = layout_path
@@ -671,7 +677,8 @@ class PageProcessor:
             if self._role is None:
                 self._role = RoleClassifier(str(_models.resolve(cfg.role_model)),
                                             device=self._device, threads=cfg.ocr_threads,
-                                            cpu_mem_arena=cfg.cpu_mem_arena)
+                                            cpu_mem_arena=cfg.cpu_mem_arena,
+                                            thread_spinning=cfg.thread_spinning)
             self._role.classify_blocks(blocks, upright)
 
         if angle:
@@ -691,7 +698,8 @@ class PageProcessor:
             if self._articles is None:
                 self._articles = ArticleDetector(_models.bundled_dir() / "articles",
                                                  threads=self.config.ocr_threads,
-                                                 cpu_mem_arena=self.config.cpu_mem_arena)
+                                                 cpu_mem_arena=self.config.cpu_mem_arena,
+                                                 thread_spinning=self.config.thread_spinning)
         return {
             "format": ARTICLES_FORMAT,
             "model": self._articles.version,

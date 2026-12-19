@@ -44,9 +44,15 @@ false.
 | `TUZKAOCR_LINE_WORKERS` | `4` | Parallel line-recognition threads per page |
 | `TUZKAOCR_PAGE_WORKERS` | `2` | Concurrent pages — API worker threads, or CLI batch processes |
 | `TUZKAOCR_CPU_MEM_ARENA` | `true` | ONNX Runtime CPU memory arena; see [memory](#memory) |
+| `TUZKAOCR_THREAD_SPINNING` | `false` | Idle ONNX Runtime threads keep a CPU core busy while they wait for work; see below |
 
 `TUZKAOCR_PAGE_WORKERS` is the main lever for both throughput and memory. Total threads land
 near `PAGE_WORKERS × LINE_WORKERS × OCR_THREADS`, so do not oversubscribe a small machine.
+
+With `TUZKAOCR_THREAD_SPINNING=true` an idle ONNX Runtime thread keeps a CPU core busy for
+a short time while it waits for more work. When the threads outnumber the cores, or the
+container has a CPU limit, the waiting threads take time from the working ones, so the
+default is `false`: idle threads sleep. The OCR output is the same with either value.
 
 ## Recognition quality
 
