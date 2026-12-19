@@ -7,7 +7,7 @@ import numpy as np
 import onnxruntime as ort
 
 from .large_text import apply_large_text
-from .postprocess import maps_to_regions, Region
+from .postprocess import add_short_marks, maps_to_regions, Region
 from .textsize import estimate_line_height
 
 DOWNSAMPLE         = 3
@@ -61,7 +61,9 @@ def _sigmoid_inplace(x: np.ndarray) -> None:
 class LayoutDetector:
     def __init__(self, model_path: str | Path, device: str = "cpu", threads: int = 4,
                  cpu_mem_arena: bool = True, column_split: bool = False,
-                 reading_order: str = "basic", large_text: bool = False):
+                 reading_order: str = "basic", large_text: bool = False,
+                 short_marks: bool = False):
+        self.short_marks = short_marks
         self.column_split = column_split
         self.reading_order = reading_order
         self.large_text = large_text
@@ -173,6 +175,8 @@ class LayoutDetector:
         regions = self._regions(maps, gray)
         if self.large_text and downsample is None:
             regions = apply_large_text(self, img_bgr, regions, maps, gray, img_scale, self.reading_order)
+        if self.short_marks:
+            regions = add_short_marks(regions, maps, gray, self.reading_order)
         return regions, img_scale
 
     def _regions(self, maps: np.ndarray, gray: np.ndarray) -> list[Region]:

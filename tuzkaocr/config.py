@@ -38,7 +38,7 @@ def _env(key: str, default):
 
 @dataclass
 class Config:
-    layout_model: str = field(default_factory=lambda: _env("LAYOUT_MODEL", "dec-B-v2.onnx"))
+    layout_model: str = field(default_factory=lambda: _env("LAYOUT_MODEL", "dec-B-v3.onnx"))
     ocr_model:    str = field(default_factory=lambda: _env("OCR_MODEL",    "rec-fineliner-v1.onnx"))
     vocab:        str = field(default_factory=lambda: _env("VOCAB",        "vocab.json"))
 
@@ -75,6 +75,8 @@ class Config:
     reading_order:       str   = field(default_factory=lambda: _env("READING_ORDER", "columns"))
     large_text:          bool  = field(default_factory=lambda: _env("LARGE_TEXT", True))
     showthrough:         bool  = field(default_factory=lambda: _env("SHOWTHROUGH", True))
+    short_marks:         bool  = field(default_factory=lambda: _env("SHORT_MARKS", True))
+    short_cleanup:       bool  = field(default_factory=lambda: _env("SHORT_CLEANUP", True))
     
     cpu_mem_arena: bool = field(default_factory=lambda: _env("CPU_MEM_ARENA", True))
 

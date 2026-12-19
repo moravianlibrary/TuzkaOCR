@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 import threading
@@ -18,7 +19,7 @@ from .layout.detector import LayoutDetector
 from .layout.large_text import stretch_crop
 from .lang import LanguageDetector
 from .layout.role import RoleClassifier
-from .ocr.recognizer import create_recognizer
+from .ocr.recognizer import LineResult, create_recognizer
 from .alto import HYPHEN_CHARS, build_alto
 from .articles import ARTICLES_FORMAT, ArticleDetector
 from .pagexml import build_page_xml
@@ -33,9 +34,17 @@ class _LineInput:
     region_idx: int
     baseline: Optional[list] = None
     ink: Optional[np.ndarray] = None
+    mark: float = 0.0
 
 _TARGET_H      = 40
 _BACKBONE_STRIDE = 2
+_MARK_MAX_CHARS = 4
+_MARK_MIN_CONF = 0.8
+_WEAK_MAX_CHARS = 2
+_WEAK_MIN_CONF = 0.8
+_WEAK_MIN_CONF_DIGIT = 0.6
+_DASH_ONLY = re.compile(r"[-\u2013\u2014]+")
+_NUMBER_LINE = re.compile(r"[-\u2013\u2014\s]*\d{1,4}[.*]?[-\u2013\u2014\s]*")
 
 
 def _extract_crop(img_bgr: np.ndarray, baseline: list, asc: float, desc: float,
@@ -164,6 +173,63 @@ def _pitch_calibrate(lines) -> None:
         if asc > 0 and asc < 0.70 * median_pitch:
             scale = 0.70 * median_pitch / asc
             ln.heights = (asc * scale, ln.heights[1] * scale)
+
+
+def _keep_rescued(result) -> bool:
+    text = result.text.strip()
+    return (1 <= len(text) <= _MARK_MAX_CHARS and any(ch.isdigit() for ch in text)
+            and result.confidence >= _MARK_MIN_CONF)
+
+
+def _drop_weak_short(results: list) -> list:
+    kept = []
+    for result in results:
+        text = result.text.strip()
+        if 1 <= len(text) <= _WEAK_MAX_CHARS:
+            floor = _WEAK_MIN_CONF_DIGIT if any(ch.isdigit() for ch in text) else _WEAK_MIN_CONF
+            if result.confidence < floor:
+                result = LineResult("", [], result.confidence)
+        kept.append(result)
+    return kept
+
+
+def _join_dashes(blocks: List[dict]) -> List[dict]:
+    lines = [line for block in blocks for line in block["lines"]]
+    dropped = set()
+    for dash in lines:
+        if not _DASH_ONLY.fullmatch(dash["transcription"].strip()):
+            continue
+        for number in lines:
+            if (number is dash or id(number) in dropped
+                    or not _NUMBER_LINE.fullmatch(number["transcription"].strip())):
+                continue
+            height = max(dash["height"], number["height"])
+            gap = max(number["hpos"] - dash["hpos"] - dash["width"],
+                      dash["hpos"] - number["hpos"] - number["width"])
+            if (abs(dash["vpos"] + dash["height"] / 2 - number["vpos"] - number["height"] / 2)
+                    >= 0.5 * height or not -0.3 * height < gap < 2.0 * height):
+                continue
+            first, second = (dash, number) if dash["hpos"] < number["hpos"] else (number, dash)
+            x0 = min(dash["hpos"], number["hpos"])
+            y0 = min(dash["vpos"], number["vpos"])
+            x1 = max(dash["hpos"] + dash["width"], number["hpos"] + number["width"])
+            y1 = max(dash["vpos"] + dash["height"], number["vpos"] + number["height"])
+            number["transcription"] = (first["transcription"].strip() + " "
+                                       + second["transcription"].strip())
+            number["words"] = first["words"] + second["words"]
+            number["baseline"] = list(first["baseline"]) + list(second["baseline"])
+            number["hpos"], number["vpos"] = x0, y0
+            number["width"], number["height"] = x1 - x0, y1 - y0
+            number["polygon"] = [(float(x0), float(y0)), (float(x1), float(y0)),
+                                 (float(x1), float(y1)), (float(x0), float(y1))]
+            dropped.add(id(dash))
+            break
+    joined = []
+    for block in blocks:
+        keep = [line for line in block["lines"] if id(line) not in dropped]
+        if keep:
+            joined.append({**block, "lines": keep})
+    return joined
 
 
 def _blocks_to_text(blocks: List[dict]) -> str:
@@ -339,6 +405,7 @@ class PageProcessor:
             column_split=getattr(config, "column_split", False),
             reading_order=getattr(config, "reading_order", "basic"),
             large_text=getattr(config, "large_text", False),
+            short_marks=getattr(config, "short_marks", False),
         )
         self.recognizer = create_recognizer(
             str(ocr_path),
@@ -388,10 +455,12 @@ class PageProcessor:
                 line_data.append(_LineInput(
                     gray=gray, M=M, region_idx=ri,
                     baseline=[(x * img_scale, y * img_scale) for x, y in line.baseline],
-                    ink=ink))
+                    ink=ink, mark=line.mark))
         results = (self.recognizer.run_lines([d.gray for d in line_data],
                                              workers=self.config.line_workers)
                    if line_data else [])
+        results = [LineResult("", [], r.confidence) if d.mark and not _keep_rescued(r) else r
+                   for d, r in zip(line_data, results)]
         confs = [c for (t, _, c) in results if t.strip()]
         mean_conf = float(np.mean(confs)) if confs else 0.0
         return {"line_data": line_data, "results": results, "mean_conf": mean_conf,
@@ -503,10 +572,14 @@ class PageProcessor:
             chosen = self._recognize_pass(upright, hs, lp)
             if use_showthrough:
                 chosen = self._filter_showthrough(chosen)
+            if cfg.short_cleanup:
+                chosen = {**chosen, "results": _drop_weak_short(chosen["results"])}
             blocks = self._assemble_blocks(
                 chosen["line_data"], chosen["results"], chosen.get("regions"),
                 chosen.get("img_scale") or 1.0,
             )
+            if cfg.short_cleanup:
+                blocks = _join_dashes(blocks)
             return upright, chosen, blocks
 
         candidates: dict[int, tuple] = {}

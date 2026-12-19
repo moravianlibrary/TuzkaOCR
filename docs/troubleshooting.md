@@ -87,6 +87,12 @@
     all faint text, pass `--no-showthrough` (`TUZKAOCR_SHOWTHROUGH=false`, API
     `showthrough=false`).
 
+??? failure "A page number is missing, or a short line disappeared"
+    Lone page numbers are found by the `dec-B-v3` layout model and the
+    [short-mark steps](configuration.md#page-numbers-and-short-marks). A number can still be
+    lost when the recognizer is unsure of it: one- and two-character lines read with low
+    confidence are removed. Set `TUZKAOCR_SHORT_CLEANUP=false` to keep them.
+
 ??? failure "Columns or articles are read in the wrong order"
     Try `TUZKAOCR_READING_ORDER=basic` (CLI `--reading-order basic`) — see
     [reading order](configuration.md#reading-order).

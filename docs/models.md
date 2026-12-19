@@ -7,7 +7,7 @@ clients choose a domain, never a model file.
 
 | Domain | Material | Layout | Recognition |
 |---|---|---|---|
-| `default` (also `print`) | Printed books and general scans | `dec-B-v2` | `rec-fineliner-v1` |
+| `default` (also `print`) | Printed books and general scans | `dec-B-v3` | `rec-fineliner-v1` |
 | `kramarky` | Kramarky broadsheet prints | `dec-B-v1k` | `rec-E-v4k7` |
 | `handwritten` | Czech handwriting and German Kurrent / Sütterlin script | `dec-B-v2h` | `rec-I-v2` |
 
@@ -15,6 +15,11 @@ clients choose a domain, never a model file.
 fewer errors on books, newspapers and catalogues, and reads typewritten pages much better,
 including double-spaced typescripts. `rec-E-v7` and `rec-E-v5` remain available by
 name, for example `TUZKAOCR_OCR_MODEL=rec-E-v7.onnx`.
+
+`dec-B-v3` is the default printed layout model. It is `dec-B-v2` trained further to find lone
+page numbers and other very short lines, which `dec-B-v2` often missed; see
+[page numbers and short marks](configuration.md#page-numbers-and-short-marks). `dec-B-v2`
+remains available by name, for example `TUZKAOCR_LAYOUT_MODEL=dec-B-v2.onnx`.
 
 `rec-I-v2` adapts to each writer: a small style model reads the whole page first, then each
 line is recognized with that page style. Keep `rec-I-v2.onnx` and `rec-I-v2.style.onnx` in
@@ -39,7 +44,8 @@ Model files are installed as package data, so nothing is downloaded at first run
 
 | File | Size | Role |
 |---|---|---|
-| `dec-B-v2.onnx` | 10.6 MB | Layout, printed |
+| `dec-B-v3.onnx` | 10.6 MB | Layout, printed |
+| `dec-B-v2.onnx` | 10.6 MB | Older printed layout model, selectable by name |
 | `dec-B-v1k.onnx` | 10.6 MB | Layout, kramarky |
 | `dec-B-v2h.onnx` | 10.6 MB | Layout, handwritten |
 | `rec-fineliner-v1.onnx` | 6.1 MB | Recognition, printed |

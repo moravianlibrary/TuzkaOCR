@@ -27,7 +27,7 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SETTING_NAMES = {
     "orientation", "orientation_threshold", "orientation_probe", "orientation_recheck",
     "contrast", "contrast_ink", "reading_order", "height_scale", "large_text",
-    "adaptive_downsample", "showthrough",
+    "adaptive_downsample", "showthrough", "short_marks", "short_cleanup",
 }
 MAX_PACK_BYTES = 500 * 1024 * 1024
 MAX_PACK_MEMBERS = 128
@@ -611,6 +611,8 @@ def build_domain_config(base_cfg: Config, domain: Domain, *,
             reading_order="basic",
             large_text=False,
             showthrough=False,
+            short_marks=False,
+            short_cleanup=False,
         )
         if domain.base != "kramarky":
             values["adaptive_downsample"] = False

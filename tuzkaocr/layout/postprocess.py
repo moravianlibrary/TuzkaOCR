@@ -6,9 +6,16 @@ import cv2
 import numpy as np
 from scipy import ndimage as ndi
 
-from .reading_order import order_page
+from .reading_order import order_page, reorder_page
 
 _GUTTER_SUPPORT = 4
+MARK_LOW = 0.05
+MARK_PEAK = 0.05
+MARK_END = 0.20
+MARK_MAX_WIDTH = 3.0
+MARK_HEIGHT = (0.5, 2.5)
+MARK_ZONE = 0.6
+MARK_BAND = 0.12
 
 
 @dataclass
@@ -17,6 +24,7 @@ class TextLine:
     polygon: List[Tuple[int, int]]
     heights: Tuple[float, float]
     large: bool = False
+    mark: float = 0.0
 
 
 @dataclass
@@ -130,6 +138,81 @@ def _extract_lines(maps: np.ndarray, threshold: float = 0.25,
             heights=(float(asc), float(desc)),
         ))
     return lines
+
+
+def _short_mark_candidates(maps: np.ndarray, lines: List[TextLine],
+                           low: float = MARK_LOW) -> List[Tuple[TextLine, dict]]:
+    H, W = maps.shape[:2]
+    asc_map = ndi.grey_dilation(maps[:, :, 0], size=(5, 1))
+    desc_map = ndi.grey_dilation(maps[:, :, 1], size=(5, 1))
+    end_map = maps[:, :, 3]
+    base = ndi.convolve(maps[:, :, 2].astype(np.float32), np.ones((3, 3), np.float32) / 9.0)
+    dil = ndi.grey_dilation(base, size=(5, 1))
+    nms = base * (base >= dil - 1e-6)
+    weak = (nms > low).astype(np.uint8)
+    heights = [max(1.0, ln.heights[0] + ln.heights[1]) for ln in lines]
+    median_h = float(np.median(heights)) if heights else 12.0
+    taken = np.zeros((H, W), np.uint8)
+    for ln in lines:
+        cv2.fillPoly(taken, [np.asarray(ln.polygon, np.int32)], 1)
+    reach = max(3, int(round(median_h))) | 1
+    taken = cv2.dilate(taken, np.ones((3, reach), np.uint8))
+    weak[taken > 0] = 0
+    if int(weak.sum()) == 0:
+        return []
+    num, labels = cv2.connectedComponents(cv2.dilate(weak, np.ones((3, 3), np.uint8)), connectivity=8)
+    all_ys, all_xs = np.nonzero(weak)
+    point_labels = labels[all_ys, all_xs]
+    order = np.argsort(point_labels, kind="stable")
+    all_ys, all_xs = all_ys[order], all_xs[order]
+    cuts = np.flatnonzero(np.diff(point_labels[order])) + 1
+    out = []
+    for ys, xs in zip(np.split(all_ys, cuts), np.split(all_xs, cuts)):
+        vals = nms[ys, xs]
+        k = int(np.argmax(vals))
+        peak, py, px = float(vals[k]), int(ys[k]), int(xs[k])
+        asc = float(np.median(np.maximum(asc_map[ys, xs], 0)))
+        desc = float(np.median(np.maximum(desc_map[ys, xs], 0)))
+        h = max(1.0, asc + desc)
+        x0, x1 = int(xs.min()), int(xs.max())
+        if x1 - x0 + 1 > MARK_MAX_WIDTH * h + 4:
+            continue
+        r = max(3, int(round(0.5 * h)))
+        y0, y1 = max(0, py - 2), min(H, py + 3)
+        left = float(end_map[y0:y1, max(0, x0 - r):px + 1].max())
+        right = float(end_map[y0:y1, px:min(W, x1 + r + 1)].max())
+        core = vals >= 0.5 * peak
+        bx0, bx1 = int(xs[core].min()) - 1, int(xs[core].max()) + 1
+        if bx1 - bx0 < 3:
+            bx0, bx1 = bx0 - 1, bx1 + 1
+        bx0, bx1 = max(0, bx0), min(W - 1, bx1)
+        by = int(round(float(np.median(ys[core]))))
+        baseline = [(bx0, by), (bx1, by)]
+        polygon = _baseline_to_polygon_normal(baseline, asc, desc, min_asc=1.0, min_desc=1.0)
+        line = TextLine(baseline=baseline, polygon=[(int(x), int(y)) for x, y in polygon],
+                        heights=(asc, desc), mark=peak)
+        out.append((line, {"peak": peak, "left": left, "right": right, "width": x1 - x0 + 1,
+                           "height": h, "median_height": median_h}))
+    return out
+
+
+def _extract_short_marks(maps: np.ndarray, lines: List[TextLine]) -> List[TextLine]:
+    if not lines:
+        return []
+    page_h = maps.shape[0]
+    ys = [_line_center_y(ln) for ln in lines]
+    top, bottom = min(ys), max(ys)
+    out = []
+    for line, f in _short_mark_candidates(maps, lines):
+        rel = f["height"] / f["median_height"]
+        y = line.baseline[0][1]
+        reach = MARK_ZONE * f["median_height"]
+        in_zone = (y <= top + reach or y >= bottom - reach
+                   or y < MARK_BAND * page_h or y > (1.0 - MARK_BAND) * page_h)
+        if (in_zone and f["peak"] >= MARK_PEAK and min(f["left"], f["right"]) >= MARK_END
+                and MARK_HEIGHT[0] <= rel <= MARK_HEIGHT[1]):
+            out.append(line)
+    return out
 
 
 def _merge_line_fragments(lines: List[TextLine], sep_map: np.ndarray,
@@ -648,3 +731,15 @@ def maps_to_regions(maps: np.ndarray, page_gray: np.ndarray = None,
     else:
         regions = [r2 for r in regions for r2 in _split_bridged_columns(r, sep_map)]
     return order_page_regions(regions, sep_map, page_gray, reading_order)
+
+
+def add_short_marks(regions: List[Region], maps: np.ndarray, page_gray: np.ndarray = None,
+                    reading_order: str = "basic") -> List[Region]:
+    marks = _extract_short_marks(maps, [ln for r in regions for ln in r.lines])
+    if not marks:
+        return regions
+    regions = regions + [Region(lines=[ln], polygon=_region_hull([ln])) for ln in marks]
+    sep_map = np.maximum(maps[:, :, 4], 0)
+    if reading_order == "columns":
+        return reorder_page(regions, sep_map, page_gray)
+    return _order_regions(regions)

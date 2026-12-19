@@ -284,11 +284,11 @@ curl -s http://localhost:8000/api/v1/models
 ```json
 {
   "version": "1.14.0",
-  "defaults":    {"ocr_model": "rec-fineliner-v1.onnx",  "layout_model": "dec-B-v2.onnx", "height_scale": 1.0},
+  "defaults":    {"ocr_model": "rec-fineliner-v1.onnx",  "layout_model": "dec-B-v3.onnx", "height_scale": 1.0},
   "kramarky":    {"ocr_model": "rec-E-v4k7.onnx", "layout_model": "dec-B-v1k.onnx"},
   "handwritten": {"ocr_model": "rec-I-v2.onnx",  "layout_model": "dec-B-v2h.onnx"},
   "domains":     [{"name": "slovak", "version": "1.0.0", "base": "print", "status": "ok"}],
-  "slovak":      {"ocr_model": "rec-sk.onnx", "layout_model": "dec-B-v2.onnx"},
+  "slovak":      {"ocr_model": "rec-sk.onnx", "layout_model": "dec-B-v3.onnx"},
   "available":   {"ocr_models": ["..."], "layout_models": ["..."]},
   "selectable_via_domain": ["default", "handwritten", "kramarky", "slovak"]
 }

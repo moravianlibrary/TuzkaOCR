@@ -59,6 +59,8 @@ near `PAGE_WORKERS × LINE_WORKERS × OCR_THREADS`, so do not oversubscribe a sm
 | `TUZKAOCR_READING_ORDER` | `columns` | Order of text blocks on printed pages: `columns` (column by column, aware of printed rules) or `basic` (horizontal bands, left to right); see [reading order](#reading-order) |
 | `TUZKAOCR_LARGE_TEXT` | `true` | Extra layout pass for text far larger than the body text, such as newspaper mastheads; see [large text](#large-text) |
 | `TUZKAOCR_SHOWTHROUGH` | `true` | Remove faint mirrored text showing through from the reverse side of the sheet; see [show-through](#show-through) |
+| `TUZKAOCR_SHORT_MARKS` | `true` | Pick up lone page numbers the layout model only weakly marked; see [page numbers and short marks](#page-numbers-and-short-marks) |
+| `TUZKAOCR_SHORT_CLEANUP` | `true` | Drop unsure one- and two-character lines and join dashes to the page number beside them; see [page numbers and short marks](#page-numbers-and-short-marks) |
 | `TUZKAOCR_CROP_ENDPOINT_EXT` | `0.0` | Extend line crops at both ends, as a fraction of line height |
 | `TUZKAOCR_COLUMN_SPLIT` | `false` | Order lines column-by-column within a region |
 | `TUZKAOCR_LINE_PITCH_STRETCH` | `false` | Stretch line crops to 70 % of the line spacing when the layout model predicts shorter lines |
@@ -152,9 +154,27 @@ are removed. Real faint text, such as pencil numbers or faded print, reads bette
 and is kept. Set `TUZKAOCR_SHOWTHROUGH=false` (CLI `--no-showthrough`, API
 `showthrough=false`) to keep everything.
 
-Reading order, large text and show-through removal apply to the printed domain only; the
-other domains use the `basic` order without either. The API's `showthrough=true` enables
-show-through removal for any domain.
+### Page numbers and short marks
+
+A lone page number is the shortest line on a page and the easiest one for the layout model
+to miss. The printed layout model `dec-B-v3` was trained to find such numbers, and two small
+steps back it up:
+
+- `TUZKAOCR_SHORT_MARKS=true` (the default) looks for weak leftover line signal above the
+  first and below the last text line and in the top and bottom 12 % of the page. A candidate
+  is kept only when it reads as at most four characters with a digit in them, at a
+  confidence of 0.8 or more.
+- `TUZKAOCR_SHORT_CLEANUP=true` (the default) removes lines of one or two characters read
+  with a confidence below 0.8, or below 0.6 when they contain a digit, and joins a line that
+  is only a dash to the page number beside it, so `— 12 —` comes out as one line.
+
+Together they find more page numbers and keep stray specks and ornaments out of the output.
+Set either variable to `false` to switch that step off. To go back to the previous layout
+model, set `TUZKAOCR_LAYOUT_MODEL=dec-B-v2.onnx`.
+
+Reading order, large text, show-through removal and the two short-mark steps apply to the
+printed domain only; the other domains use the `basic` order without any of them. The API's
+`showthrough=true` enables show-through removal for any domain.
 
 ## Line roles
 
@@ -218,7 +238,7 @@ in [HTTP API](api.md#authentication).
 
 | Variable | Default |
 |---|---|
-| `TUZKAOCR_LAYOUT_MODEL` | `dec-B-v2.onnx` |
+| `TUZKAOCR_LAYOUT_MODEL` | `dec-B-v3.onnx` |
 | `TUZKAOCR_OCR_MODEL` | `rec-fineliner-v1.onnx` |
 | `TUZKAOCR_KRAMARKY_LAYOUT_MODEL` | `dec-B-v1k.onnx` |
 | `TUZKAOCR_KRAMARKY_OCR_MODEL` | `rec-E-v4k7.onnx` |
