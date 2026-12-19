@@ -11,7 +11,7 @@ clients choose a domain, never a model file.
 | `kramarky` | Kramarky broadsheet prints | `dec-B-v1k` | `rec-E-v4k7` |
 | `handwritten` | Czech handwriting and German Kurrent / Sütterlin script | `dec-B-v2h` | `rec-I-v2` |
 
-`rec-fineliner-v1` is the default printed recognizer from 1.14. Compared with `rec-E-v7` it makes
+`rec-fineliner-v1` is the default printed recognizer from 1.15. Compared with `rec-E-v7` it makes
 fewer errors on books, newspapers and catalogues, and reads typewritten pages much better,
 including double-spaced typescripts. `rec-E-v7` and `rec-E-v5` remain available by
 name, for example `TUZKAOCR_OCR_MODEL=rec-E-v7.onnx`.
