@@ -66,6 +66,7 @@ class Domain:
     pack: PackMetadata | None = None
     crop_endpoint_ext: float = 0.0
     column_split: bool = False
+    line_pitch_stretch: bool = False
 
 
 @dataclass
@@ -94,7 +95,7 @@ def builtin_domains(base_cfg: Config) -> dict[str, Domain]:
         "handwritten": Domain(
             "handwritten", "handwritten", base_cfg.handwritten_layout_model,
             base_cfg.handwritten_ocr_model, base_cfg.vocab, crop_endpoint_ext=0.3,
-            column_split=True,
+            column_split=True, line_pitch_stretch=True,
         ),
     }
 
@@ -382,6 +383,7 @@ def _domain_from_pack(pack: PackMetadata, base_cfg: Config,
         pack=pack,
         crop_endpoint_ext=base_domain.crop_endpoint_ext,
         column_split=base_domain.column_split,
+        line_pitch_stretch=base_domain.line_pitch_stretch,
     )
 
 
@@ -598,6 +600,9 @@ def build_domain_config(base_cfg: Config, domain: Domain, *,
         "vocab": domain.vocab,
         "crop_endpoint_ext": domain.crop_endpoint_ext,
         "column_split": domain.column_split,
+        "line_pitch_stretch": (base_cfg.line_pitch_stretch
+                               if env_is_explicit("TUZKAOCR_LINE_PITCH_STRETCH")
+                               else domain.line_pitch_stretch),
         "domain_name": domain.name if domain.pack else "",
         "domain_version": domain.pack.version if domain.pack else "",
     }

@@ -7,14 +7,14 @@ clients choose a domain, never a model file.
 
 | Domain | Material | Layout | Recognition |
 |---|---|---|---|
-| `default` (also `print`) | Printed books and general scans | `dec-B-v2` | `rec-E-v7` |
+| `default` (also `print`) | Printed books and general scans | `dec-B-v2` | `rec-fineliner-v1` |
 | `kramarky` | Kramarky broadsheet prints | `dec-B-v1k` | `rec-E-v4k7` |
 | `handwritten` | Czech handwriting and German Kurrent / Sütterlin script | `dec-B-v2h` | `rec-I-v2` |
 
-Compared with `rec-E-v5`, `rec-E-v7` reads large display type, dark or coloured paper, faint
-typewriting, carbon copies, dot-matrix print and one-line formulas better, and mostly
-ignores ornaments and rules. It adds the Slovak letters `ľ ĺ ŕ ô` and common Greek
-letters and symbols. `rec-E-v5` remains available by name.
+`rec-fineliner-v1` is the default printed recognizer from 1.14. Compared with `rec-E-v7` it makes
+fewer errors on books, newspapers and catalogues, and reads typewritten pages much better,
+including double-spaced typescripts. `rec-E-v7` and `rec-E-v5` remain available by
+name, for example `TUZKAOCR_OCR_MODEL=rec-E-v7.onnx`.
 
 `rec-I-v2` adapts to each writer: a small style model reads the whole page first, then each
 line is recognized with that page style. Keep `rec-I-v2.onnx` and `rec-I-v2.style.onnx` in
@@ -42,7 +42,8 @@ Model files are installed as package data, so nothing is downloaded at first run
 | `dec-B-v2.onnx` | 10.6 MB | Layout, printed |
 | `dec-B-v1k.onnx` | 10.6 MB | Layout, kramarky |
 | `dec-B-v2h.onnx` | 10.6 MB | Layout, handwritten |
-| `rec-E-v7.onnx` | 3.2 MB | Recognition, printed |
+| `rec-fineliner-v1.onnx` | 6.1 MB | Recognition, printed |
+| `rec-E-v7.onnx` | 3.2 MB | Older printed recognizer, selectable by name |
 | `rec-E-v5.onnx` | 3.2 MB | Older printed recognizer, selectable by name |
 | `rec-E-v4k7.onnx` | 3.2 MB | Recognition, kramarky |
 | `rec-I-v2.onnx` | 12.6 MB | Recognition, handwritten |

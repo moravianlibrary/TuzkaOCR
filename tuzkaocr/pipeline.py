@@ -370,7 +370,8 @@ class PageProcessor:
         contrast_mode = lp.get("contrast_mode", self.config.contrast)
         line_data: List[_LineInput] = []
         for ri, region in enumerate(lp["regions"]):
-            _pitch_calibrate(region.lines)
+            if self.config.line_pitch_stretch:
+                _pitch_calibrate(region.lines)
             for line in region.lines:
                 gray, M = _extract_crop(img_bgr, line.baseline,
                                         line.heights[0] * hs, line.heights[1] * hs, ds=img_scale,

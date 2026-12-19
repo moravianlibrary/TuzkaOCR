@@ -61,6 +61,7 @@ near `PAGE_WORKERS × LINE_WORKERS × OCR_THREADS`, so do not oversubscribe a sm
 | `TUZKAOCR_SHOWTHROUGH` | `true` | Remove faint mirrored text showing through from the reverse side of the sheet; see [show-through](#show-through) |
 | `TUZKAOCR_CROP_ENDPOINT_EXT` | `0.0` | Extend line crops at both ends, as a fraction of line height |
 | `TUZKAOCR_COLUMN_SPLIT` | `false` | Order lines column-by-column within a region |
+| `TUZKAOCR_LINE_PITCH_STRETCH` | `false` | Stretch line crops to 70 % of the line spacing when the layout model predicts shorter lines |
 | `TUZKAOCR_CONTRAST` | `off` | `off`, `on`, `auto` or `line`; see [contrast normalisation](#contrast-normalisation) |
 | `TUZKAOCR_CONTRAST_INK` | `120` | `auto` threshold |
 | `TUZKAOCR_ORIENTATION` | `off` | `off` or `auto`; see [page orientation](#page-orientation) |
@@ -73,6 +74,12 @@ near `PAGE_WORKERS × LINE_WORKERS × OCR_THREADS`, so do not oversubscribe a sm
 
 `CROP_ENDPOINT_EXT` and `COLUMN_SPLIT` are set by the domain (`0.3` and `true` for
 `handwritten`), so the environment value only affects printed pages.
+
+`LINE_PITCH_STRETCH` is also set by the domain: `true` for `handwritten`, `false` for the
+printed domains (`default`, `kramarky`). Setting the variable overrides it for every domain.
+Up to version 1.13 the stretch was applied everywhere. On printed pages it made the line
+crops of widely spaced text, such as double-spaced typewriting, about twice as tall as the
+text, and the recognizer misread letters.
 
 ## PDF input
 
@@ -212,7 +219,7 @@ in [HTTP API](api.md#authentication).
 | Variable | Default |
 |---|---|
 | `TUZKAOCR_LAYOUT_MODEL` | `dec-B-v2.onnx` |
-| `TUZKAOCR_OCR_MODEL` | `rec-E-v7.onnx` |
+| `TUZKAOCR_OCR_MODEL` | `rec-fineliner-v1.onnx` |
 | `TUZKAOCR_KRAMARKY_LAYOUT_MODEL` | `dec-B-v1k.onnx` |
 | `TUZKAOCR_KRAMARKY_OCR_MODEL` | `rec-E-v4k7.onnx` |
 | `TUZKAOCR_HANDWRITTEN_LAYOUT_MODEL` | `dec-B-v2h.onnx` |

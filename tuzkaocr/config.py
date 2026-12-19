@@ -39,7 +39,7 @@ def _env(key: str, default):
 @dataclass
 class Config:
     layout_model: str = field(default_factory=lambda: _env("LAYOUT_MODEL", "dec-B-v2.onnx"))
-    ocr_model:    str = field(default_factory=lambda: _env("OCR_MODEL",    "rec-E-v7.onnx"))
+    ocr_model:    str = field(default_factory=lambda: _env("OCR_MODEL",    "rec-fineliner-v1.onnx"))
     vocab:        str = field(default_factory=lambda: _env("VOCAB",        "vocab.json"))
 
     orientation: str = field(default_factory=lambda: _env("ORIENTATION", "off"))
@@ -68,6 +68,7 @@ class Config:
     max_width:    int   = field(default_factory=lambda: _env("MAX_WIDTH",    3400))
     crop_endpoint_ext: float = field(default_factory=lambda: _env("CROP_ENDPOINT_EXT", 0.0))
     column_split:      bool  = field(default_factory=lambda: _env("COLUMN_SPLIT", False))
+    line_pitch_stretch: bool = field(default_factory=lambda: _env("LINE_PITCH_STRETCH", False))
 
     adaptive_downsample: bool = field(default_factory=lambda: _env("ADAPTIVE_DOWNSAMPLE", True))
     layout_line_height:  float = field(default_factory=lambda: _env("LAYOUT_LINE_HEIGHT", 12.0))

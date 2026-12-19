@@ -167,7 +167,7 @@ internal and is not recorded.
     <softwareCreator>tuzkaocr</softwareCreator>
     <softwareName>TuzkaOCR</softwareName>
     <softwareVersion>1.14.0</softwareVersion>
-    <applicationDescription>recognition model rec-E-v7</applicationDescription>
+    <applicationDescription>recognition model rec-fineliner-v1</applicationDescription>
   </processingSoftware>
 </Processing>
 ```
