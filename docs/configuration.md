@@ -44,6 +44,9 @@ false.
 | `TUZKAOCR_LINE_WORKERS` | `4` | Parallel line-recognition threads per page |
 | `TUZKAOCR_PAGE_WORKERS` | `2` | Concurrent pages — API worker threads, or CLI batch processes |
 | `TUZKAOCR_CPU_MEM_ARENA` | `true` | ONNX Runtime CPU memory arena; see [memory](#memory) |
+| `TUZKAOCR_CPU_ARENA_SHRINK` | `false` | Return unused arena memory after each model run; for long-running services, see [memory](#memory) |
+| `TUZKAOCR_CPU_ARENA_KEEP_MB` | `0` | With shrinking on: megabytes of arena kept between pages for speed (`0` keeps nothing) |
+| `TUZKAOCR_GPU_ARENA_SHRINK` | `false` | `cuda` only: return unused GPU arena memory after each model run |
 | `TUZKAOCR_THREAD_SPINNING` | `false` | Idle ONNX Runtime threads keep a CPU core busy while they wait for work; see below |
 
 `TUZKAOCR_PAGE_WORKERS` is the main lever for both throughput and memory. Total threads land
@@ -271,14 +274,36 @@ validation.
 
 ## Memory
 
-Peak memory is dominated by the layout model, about **1.3 GiB per page in flight**:
+Memory per page depends on the size of the layout pass, which follows the page's text size:
+a typical book page needs 0.2–1.4 GiB while it is in flight, a large sheet with small text (a
+newspaper, a map) up to about 5 GiB (3 GiB with `TUZKAOCR_CPU_MEM_ARENA=false`). Each of
+the `TUZKAOCR_PAGE_WORKERS` pages in flight needs that much.
 
-```
-peak ≈ 0.1 GiB + PAGE_WORKERS × 1.3 GiB
-```
+By default (`TUZKAOCR_CPU_MEM_ARENA=true`) ONNX Runtime keeps its memory pool (the arena)
+after a page and never returns it. That is the fastest setting and it suits one-off runs. In
+a service that runs for weeks the pool grows to the largest pages ever seen and beyond, to
+several times what a typical page needs.
 
-By default (`TUZKAOCR_CPU_MEM_ARENA=true`) ONNX Runtime keeps its memory pool after a page,
-so idle memory stays near the peak. Set it to `false` when memory is tight: memory is
-released between pages, at some cost in single-page latency.
+Measured with one page worker and one thread on typical book pages mixed with a few large
+maps and newspaper pages:
+
+| Setting | Memory between pages | Speed |
+|---|---|---|
+| default | grows with the largest pages seen, never returned | fastest |
+| `TUZKAOCR_CPU_ARENA_SHRINK=true` with `TUZKAOCR_CPU_ARENA_KEEP_MB=1024` | about 1.2 GiB per process | same as default |
+| `TUZKAOCR_CPU_ARENA_SHRINK=true` | about 0.3 GiB per process | about 5 % slower |
+| `TUZKAOCR_CPU_MEM_ARENA=false` | about 0.2 GiB per process | about 13 % slower, large pages about 60 % slower |
+
+For a long-running service set `TUZKAOCR_CPU_ARENA_SHRINK=true` and
+`TUZKAOCR_CPU_ARENA_KEEP_MB=1024`: memory a large page needed is returned when its layout
+pass ends, and typical pages keep running in the kept part of the pool. All models in the
+process then share one pool, so the kept amount does not multiply with
+`TUZKAOCR_PAGE_WORKERS` or with the number of loaded domains. Results are identical in every
+setting, and the settings work the same with either value of `TUZKAOCR_THREAD_SPINNING`.
+The CPU Docker image and the Compose `cpu` service set these two values by default; see
+[Docker](docker.md#memory-settings-of-the-cpu-image).
+
+`TUZKAOCR_GPU_ARENA_SHRINK=true` does the same for the GPU memory pool when
+`TUZKAOCR_DEVICE=cuda`.
 
 For tight limits, run one page worker per instance and scale out by instance count.

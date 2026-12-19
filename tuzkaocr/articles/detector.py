@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from ..ort_session import ArenaPolicy, run, session_options
 from .corrector import ArticleCorrector
 from .decode import decode
 from .features import page_features
@@ -20,16 +21,12 @@ _MASKED = -1e4
 
 class ArticleDetector:
 
-    def __init__(self, model_dir: str | Path, threads: int = 4, cpu_mem_arena: bool = True,
-                 thread_spinning: bool = True):
+    def __init__(self, model_dir: str | Path, threads: int = 4,
+                 cpu_mem_arena: bool | ArenaPolicy = True, thread_spinning: bool = True):
         model_dir = Path(model_dir)
         meta = json.loads((model_dir / "meta.json").read_text(encoding="utf-8"))
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = threads
-        opts.inter_op_num_threads = 1
-        opts.enable_cpu_mem_arena = cpu_mem_arena
-        if not thread_spinning:
-            opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        opts = session_options(threads, 1, cpu_mem_arena, thread_spinning)
+        self._run_options = ArenaPolicy.of(cpu_mem_arena).run_options()
 
         def load(name):
             return ort.InferenceSession(str(model_dir / name), sess_options=opts,
@@ -43,7 +40,7 @@ class ArticleDetector:
         self._taus = (float(meta["tau_seq"]), float(meta["tau_block"]))
         self._merge_tau = float(meta["merge_tau"])
         self.version = str(meta["version"])
-        self._corrector = ArticleCorrector(model_dir, meta, opts)
+        self._corrector = ArticleCorrector(model_dir, meta, opts, self._run_options)
 
     def _encode_lines(self, page: dict) -> np.ndarray:
         n = len(page["rects"])
@@ -55,7 +52,7 @@ class ArticleDetector:
             def cut(array, dtype):
                 return np.ascontiguousarray(array[start:end]).astype(dtype, copy=False)
 
-            total[start:end] += self._line_encoder.run(["line_hidden"], {
+            total[start:end] += run(self._line_encoder, ["line_hidden"], {
                 "geometry": cut(page["geometry"], np.float32),
                 "roles": cut(page["roles"], np.float32),
                 "block_features": cut(page["block"], np.float32),
@@ -64,23 +61,24 @@ class ArticleDetector:
                 "position": cut(page["position"], np.float32),
                 "crops": 1.0 - cut(page["crops"], np.float32) / 255.0,
                 "crop_width": cut(page["crop_width"], np.int64),
-            })[0]
+            }, self._run_options)[0]
             counts[start:end] += 1
         return total / np.maximum(counts, 1)
 
     def _edge_probabilities(self, page: dict, hidden: np.ndarray) -> np.ndarray:
         if not len(page["edge_i"]):
             return np.zeros(0, dtype=np.float32)
-        logits = self._line_edge.run(["logits"], {
+        logits = run(self._line_edge, ["logits"], {
             "line_hidden": hidden,
             "edge_index": np.stack((page["edge_i"], page["edge_j"]), axis=1).astype(np.int64),
             "edge_features": ((page["edge_features"] - self._edge_mean) / self._edge_scale).astype(np.float32),
-        })[0].reshape(-1)
+        }, self._run_options)[0].reshape(-1)
         return 1.0 / (1.0 + np.exp(-logits))
 
     def _paragraph_scores(self, paragraphs: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         n = paragraphs["n"]
-        hidden, types = self._para_page.run(None, {"feats": paragraphs["feats"]})
+        hidden, types = run(self._para_page, None, {"feats": paragraphs["feats"]},
+                            self._run_options)
         prob = np.exp(types - types.max(axis=1, keepdims=True))
         prob = prob / prob.sum(axis=1, keepdims=True)
         cumulative = np.cumsum(prob[:, 1] + prob[:, 4])
@@ -88,7 +86,8 @@ class ArticleDetector:
         before = np.tril(np.ones_like(between), k=-1)
         extra = np.stack((np.log1p(between) * before, before, (between < 0.5) * before), axis=-1)
         pair = np.concatenate((paragraphs["pair"], extra), axis=-1).astype(np.float32)
-        ante, parent = self._para_links.run(None, {"hidden": hidden, "pair": pair})
+        ante, parent = run(self._para_links, None, {"hidden": hidden, "pair": pair},
+                           self._run_options)
         ante, parent = ante.copy(), parent.copy()
         diagonal = np.arange(n)
         ante[diagonal, diagonal] = _MASKED

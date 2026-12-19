@@ -78,6 +78,27 @@ The Compose file pins `TUZKAOCR_RESULTS_DIR=/app/results` and
 `TUZKAOCR_SPOOL_DIR=/app/spool` for both services, so setting those two in `tuzkaocr.env`
 has no effect. Everything else in [Configuration](configuration.md) applies.
 
+### Memory settings of the CPU image
+
+The CPU image and the Compose `cpu` service turn on the memory settings for long-running
+services: `TUZKAOCR_CPU_ARENA_SHRINK=true` and `TUZKAOCR_CPU_ARENA_KEEP_MB=1024`. Memory a
+large page needed is returned after the page, and the service stays at about 1.2 GiB per
+process between pages at the same speed; see [memory](configuration.md#memory). Outside
+Docker both settings are off by default.
+
+The Compose file sets the two values itself, so the lines in `tuzkaocr.env` do not change
+them. To change them, set the variables where you run Compose, or pass them to
+`docker run`:
+
+```bash
+TUZKAOCR_CPU_ARENA_SHRINK=false docker compose up -d --force-recreate cpu
+
+docker run -d -p 8000:8000 -e TUZKAOCR_CPU_ARENA_SHRINK=false \
+  ghcr.io/moravianlibrary/tuzkaocr:1.14.0
+```
+
+The GPU service keeps both settings off.
+
 ## Storage
 
 | Path in container | Backed by | Holds |

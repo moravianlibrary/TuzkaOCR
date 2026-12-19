@@ -7,6 +7,8 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from ..ort_session import ArenaPolicy, run, session_options
+
 CLASSES = ["body", "heading", "header", "footer", "page_number"]
 TAU = {"heading": 0.6, "header": 0.6, "footer": 0.6, "page_number": 0.5}
 _CROP_H, _CROP_W = 32, 256
@@ -31,12 +33,9 @@ def _clamp(v, lo, hi):
 class RoleClassifier:
 
     def __init__(self, onnx_path: str | Path, device: str = "cpu", threads: int = 4,
-                 cpu_mem_arena: bool = True, thread_spinning: bool = True):
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = threads
-        opts.enable_cpu_mem_arena = cpu_mem_arena
-        if not thread_spinning:
-            opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+                 cpu_mem_arena: bool | ArenaPolicy = True, thread_spinning: bool = True):
+        opts = session_options(threads, None, cpu_mem_arena, thread_spinning)
+        self._run_options = ArenaPolicy.of(cpu_mem_arena).run_options(device)
         providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if device == "cuda" else ["CPUExecutionProvider"]
         self.session = ort.InferenceSession(str(onnx_path), sess_options=opts, providers=providers)
         self.classes = CLASSES
@@ -82,7 +81,7 @@ class RoleClassifier:
 
         C = ((np.asarray(crops, np.float32) / 255.0 - 0.5) / 0.5)[:, None]
         F = np.asarray(feats, np.float32)
-        logits = self.session.run(None, {"crop": C, "feats": F})[0]
+        logits = run(self.session, None, {"crop": C, "feats": F}, self._run_options)[0]
         e = np.exp(logits - logits.max(1, keepdims=True))
         probs = e / e.sum(1, keepdims=True)
         pred = probs.argmax(1)

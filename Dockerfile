@@ -33,7 +33,9 @@ EXPOSE 8000
 ENV TUZKAOCR_RESULTS_DIR=/app/results \
     TUZKAOCR_SPOOL_DIR=/app/spool \
     TUZKAOCR_DOMAINS_DIR=/app/domains \
-    TUZKAOCR_PACK_CACHE=/tmp/tuzkaocr-packs
+    TUZKAOCR_PACK_CACHE=/tmp/tuzkaocr-packs \
+    TUZKAOCR_CPU_ARENA_SHRINK=true \
+    TUZKAOCR_CPU_ARENA_KEEP_MB=1024
 
 USER app
 

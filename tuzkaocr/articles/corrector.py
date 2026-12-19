@@ -12,6 +12,8 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from ..ort_session import run
+
 _CANDIDATES = 8
 _TAIL, _HEAD = 60, 62
 _BATCH = 32
@@ -240,10 +242,12 @@ def _pair_features(blocks: list[dict], i: int, j: int) -> list[float]:
 
 class ArticleCorrector:
 
-    def __init__(self, model_dir: str | Path, meta: dict, opts: ort.SessionOptions):
+    def __init__(self, model_dir: str | Path, meta: dict, opts: ort.SessionOptions,
+                 run_options: ort.RunOptions | None = None):
         model_dir = Path(model_dir)
         self._session = ort.InferenceSession(str(model_dir / "corrector.onnx"), sess_options=opts,
                                              providers=["CPUExecutionProvider"])
+        self._run_options = run_options
         self._tokens = WordPiece(model_dir / "corrector_vocab.txt")
         self._keep, self._join = float(meta["corrector_keep"]), float(meta["corrector_join"])
 
@@ -261,10 +265,10 @@ class ArticleCorrector:
             for n, row in enumerate(chunk):
                 ids[n, :len(row)] = row
                 types[n, row.index(self._tokens.sep) + 1:len(row)] = 1
-            out.append(self._session.run(["prob"], {
+            out.append(run(self._session, ["prob"], {
                 "ids": ids, "types": types, "mask": (ids != self._tokens.pad).astype(np.int64),
                 "feats": features[start:start + _BATCH],
-            })[0].reshape(-1))
+            }, self._run_options)[0].reshape(-1))
         return np.concatenate(out), features[:, 0] > 0.5
 
     def correct(self, gray: np.ndarray, alto_xml: str, units: list[dict]) -> list[dict]:

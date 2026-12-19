@@ -26,6 +26,7 @@ from .alto import HYPHEN_CHARS, build_alto
 from .articles import ARTICLES_FORMAT, ArticleDetector
 from .pagexml import build_page_xml
 from .orientation import CLASS_ANGLES, OrientationClassifier
+from .ort_session import ArenaPolicy
 from .showthrough import filter_lines
 
 
@@ -396,6 +397,7 @@ class PageProcessor:
         self.config = config
         device_str = config.resolve_device()
         self._device = device_str
+        self._arena = ArenaPolicy.from_config(config)
 
         layout_path = _models.resolve(config.layout_model)
         ocr_path    = _models.resolve(config.ocr_model)
@@ -405,7 +407,7 @@ class PageProcessor:
             str(layout_path),
             device=device_str,
             threads=config.ocr_threads,
-            cpu_mem_arena=config.cpu_mem_arena,
+            cpu_mem_arena=self._arena,
             thread_spinning=config.thread_spinning,
             column_split=getattr(config, "column_split", False),
             reading_order=getattr(config, "reading_order", "basic"),
@@ -418,7 +420,7 @@ class PageProcessor:
             device=device_str,
             threads=config.ocr_threads,
             max_width=config.max_width,
-            cpu_mem_arena=config.cpu_mem_arena,
+            cpu_mem_arena=self._arena,
             thread_spinning=config.thread_spinning,
         )
         self._ocr_model_path = ocr_path
@@ -677,7 +679,7 @@ class PageProcessor:
             if self._role is None:
                 self._role = RoleClassifier(str(_models.resolve(cfg.role_model)),
                                             device=self._device, threads=cfg.ocr_threads,
-                                            cpu_mem_arena=cfg.cpu_mem_arena,
+                                            cpu_mem_arena=self._arena,
                                             thread_spinning=cfg.thread_spinning)
             self._role.classify_blocks(blocks, upright)
 
@@ -698,7 +700,7 @@ class PageProcessor:
             if self._articles is None:
                 self._articles = ArticleDetector(_models.bundled_dir() / "articles",
                                                  threads=self.config.ocr_threads,
-                                                 cpu_mem_arena=self.config.cpu_mem_arena,
+                                                 cpu_mem_arena=self._arena,
                                                  thread_spinning=self.config.thread_spinning)
         return {
             "format": ARTICLES_FORMAT,

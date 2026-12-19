@@ -111,16 +111,22 @@
 ## Running out of memory
 
 ??? failure "The process is killed during a batch"
-    Each worker needs about 1.3 GiB. Drop to one worker and release memory between pages:
+    Each worker needs about 1.3 GiB, more for large sheets with small text. Drop to one
+    worker and release memory between pages:
 
     ```bash
-    TUZKAOCR_CPU_MEM_ARENA=false tuzkaocr input/ --batch --workers 1
+    TUZKAOCR_CPU_ARENA_SHRINK=true tuzkaocr input/ --batch --workers 1
     ```
 
     See [memory](configuration.md#memory).
 
 ??? failure "Idle memory stays high after a batch finishes"
-    By design; set `TUZKAOCR_CPU_MEM_ARENA=false` — see [memory](configuration.md#memory).
+    By design; set `TUZKAOCR_CPU_ARENA_SHRINK=true` — see [memory](configuration.md#memory).
+
+??? failure "Memory of a long-running service keeps growing"
+    The default memory pool never returns memory and grows with the largest pages seen. Set
+    `TUZKAOCR_CPU_ARENA_SHRINK=true` and `TUZKAOCR_CPU_ARENA_KEEP_MB=1024` — see
+    [memory](configuration.md#memory).
 
 ## Service errors
 

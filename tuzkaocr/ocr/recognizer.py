@@ -7,6 +7,7 @@ from typing import List, NamedTuple, Tuple
 import numpy as np
 import onnxruntime as ort
 
+from ..ort_session import ArenaPolicy, run, session_options
 from .vocab import load_vocab
 
 
@@ -70,15 +71,9 @@ def _greedy_ctc(logits: np.ndarray, chars: List[str]) -> LineResult:
     return LineResult(transcription, word_spans, confidence)
 
 
-def _session_options(threads: int, cpu_mem_arena: bool,
+def _session_options(threads: int, cpu_mem_arena: bool | ArenaPolicy,
                      thread_spinning: bool = True) -> ort.SessionOptions:
-    opts = ort.SessionOptions()
-    opts.intra_op_num_threads = threads
-    opts.inter_op_num_threads = max(1, threads // 2)
-    opts.enable_cpu_mem_arena = cpu_mem_arena
-    if not thread_spinning:
-        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    return opts
+    return session_options(threads, max(1, threads // 2), cpu_mem_arena, thread_spinning)
 
 
 def _providers(device: str) -> list[str]:
@@ -140,7 +135,7 @@ def _validate_vocab_class_count(class_count: int, model_path: str | Path,
 class OnnxRecognizer:
     def __init__(self, model_path: str | Path, vocab_path: str | Path | None = None,
                  device: str = "cpu", threads: int = 4, max_width: int = 1600,
-                 cpu_mem_arena: bool = True, thread_spinning: bool = True):
+                 cpu_mem_arena: bool | ArenaPolicy = True, thread_spinning: bool = True):
         self.chars, _ = load_vocab(vocab_path)
         self.max_width = max_width
 
@@ -150,6 +145,7 @@ class OnnxRecognizer:
             providers=_providers(device)
         )
         self._input_name = self.session.get_inputs()[0].name
+        self._run_options = ArenaPolicy.of(cpu_mem_arena).run_options(device)
         input_names = {item.name for item in self.session.get_inputs()}
         output_shape = self.session.get_outputs()[0].shape
         class_dim = output_shape[-1] if output_shape else None
@@ -162,7 +158,7 @@ class OnnxRecognizer:
         w = min(crop_gray.shape[1], self.max_width)
         crop = crop_gray[:, :w]
         x = crop.astype(np.float32)[None, None] / 255.0
-        logits = self.session.run(None, {self._input_name: x})[0][0]
+        logits = run(self.session, None, {self._input_name: x}, self._run_options)[0][0]
         return _greedy_ctc(logits, self.chars)
 
     def run_lines(self, crops: List[np.ndarray],
@@ -199,7 +195,7 @@ def _require_style_model(path: Path) -> None:
 class PageStyleRecognizer(OnnxRecognizer):
     def __init__(self, model_path: str | Path, vocab_path: str | Path | None = None,
                  device: str = "cpu", threads: int = 4, max_width: int = 1600,
-                 cpu_mem_arena: bool = True, style_path: str | Path | None = None,
+                 cpu_mem_arena: bool | ArenaPolicy = True, style_path: str | Path | None = None,
                  thread_spinning: bool = True):
         super().__init__(model_path, vocab_path, device, threads, max_width, cpu_mem_arena,
                          thread_spinning)
@@ -209,7 +205,7 @@ class PageStyleRecognizer(OnnxRecognizer):
 
     def _initialize_style_model(self, model_path: str | Path,
                                 vocab_path: str | Path | None,
-                                device: str, threads: int, cpu_mem_arena: bool,
+                                device: str, threads: int, cpu_mem_arena: bool | ArenaPolicy,
                                 style_path: str | Path | None,
                                 thread_spinning: bool = True) -> None:
         resolved_style_path = (Path(style_path) if style_path is not None
@@ -236,7 +232,7 @@ class PageStyleRecognizer(OnnxRecognizer):
     def _from_recognizer(cls, recognizer: OnnxRecognizer,
                          model_path: str | Path,
                          vocab_path: str | Path | None,
-                         device: str, threads: int, cpu_mem_arena: bool,
+                         device: str, threads: int, cpu_mem_arena: bool | ArenaPolicy,
                          style_path: str | Path | None = None,
                          thread_spinning: bool = True) -> PageStyleRecognizer:
         instance = cls.__new__(cls)
@@ -267,10 +263,10 @@ class PageStyleRecognizer(OnnxRecognizer):
                 width = gray.shape[1]
                 image = gray.astype(np.float32)[None, None] / 255.0
                 lengths = np.asarray([(width + 1) // 2], dtype=np.int64)
-                return self.style_session.run(None, {
+                return run(self.style_session, None, {
                     "image": image,
                     "lengths": lengths,
-                })[0]
+                }, self._run_options)[0]
 
             per_line_styles = self._run_lines(grays, run_style, workers)
             style_order = sorted(range(len(grays)), key=lambda index: grays[index].shape[1])
@@ -285,11 +281,11 @@ class PageStyleRecognizer(OnnxRecognizer):
         def run_recognizer(gray: np.ndarray) -> LineResult:
             width = gray.shape[1]
             image = gray.astype(np.float32)[None, None] / 255.0
-            logits = self.session.run(None, {
+            logits = run(self.session, None, {
                 "image": image,
                 "style": page_style[None, :],
                 "has_style": np.asarray([has_style], dtype=np.float32),
-            })[0][0]
+            }, self._run_options)[0][0]
             length = min((width + 1) // 2, logits.shape[0])
             return _greedy_ctc(logits[:length], self.chars)
 
@@ -301,7 +297,7 @@ class PageStyleRecognizer(OnnxRecognizer):
 
 def create_recognizer(model_path: str | Path, vocab_path: str | Path | None = None,
                       device: str = "cpu", threads: int = 4, max_width: int = 1600,
-                      cpu_mem_arena: bool = True,
+                      cpu_mem_arena: bool | ArenaPolicy = True,
                       thread_spinning: bool = True) -> OnnxRecognizer:
     recognizer = OnnxRecognizer(
         model_path, vocab_path, device, threads, max_width, cpu_mem_arena, thread_spinning

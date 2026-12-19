@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from ..ort_session import ArenaPolicy, run_into_numpy, session_options
 from .large_text import apply_large_text
 from .postprocess import add_short_marks, maps_to_regions, Region
 from .textsize import estimate_line_height
@@ -60,19 +61,15 @@ def _sigmoid_inplace(x: np.ndarray) -> None:
 
 class LayoutDetector:
     def __init__(self, model_path: str | Path, device: str = "cpu", threads: int = 4,
-                 cpu_mem_arena: bool = True, column_split: bool = False,
+                 cpu_mem_arena: bool | ArenaPolicy = True, column_split: bool = False,
                  reading_order: str = "basic", large_text: bool = False,
                  short_marks: bool = False, thread_spinning: bool = True):
         self.short_marks = short_marks
         self.column_split = column_split
         self.reading_order = reading_order
         self.large_text = large_text
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = threads
-        opts.inter_op_num_threads = max(1, threads // 2)
-        opts.enable_cpu_mem_arena = cpu_mem_arena
-        if not thread_spinning:
-            opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        arena = ArenaPolicy.of(cpu_mem_arena)
+        opts = session_options(threads, max(1, threads // 2), arena, thread_spinning)
 
         if device == "cuda":
             providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
@@ -83,14 +80,30 @@ class LayoutDetector:
             str(model_path), sess_options=opts, providers=providers
         )
         self._input_name = self.session.get_inputs()[0].name
+        self._output_name = self.session.get_outputs()[0].name
+        self._run_options = arena.run_options(device)
+        self._bind_output = device != "cuda" and arena.cpu_shrink
+        self._out_channels = 0
         self._needs_sigmoid = self._probe_sigmoid()
         print(f"[layout] model={model_path} sigmoid_in_code={self._needs_sigmoid}", flush=True)
 
     def _probe_sigmoid(self) -> bool:
         dummy = np.zeros((1, 3, 64, 64), dtype=np.float32)
         out = self.session.run(None, {self._input_name: dummy})[0]
+        self._out_channels = int(out.shape[1])
+        if out.dtype != np.float32 or out.shape[2:] != dummy.shape[2:]:
+            self._bind_output = False
         ch = out[0, 2:5]
         return bool(ch.min() < -0.001 or ch.max() > 1.001)
+
+    def _infer(self, tensor: np.ndarray) -> np.ndarray:
+        if self._run_options is None:
+            return self.session.run(None, {self._input_name: tensor})[0]
+        if not self._bind_output:
+            return self.session.run(None, {self._input_name: tensor}, self._run_options)[0]
+        shape = (tensor.shape[0], self._out_channels, tensor.shape[2], tensor.shape[3])
+        return run_into_numpy(self.session, self._input_name, tensor, self._output_name,
+                              shape, self._run_options)
 
     def get_maps(self, img_bgr: np.ndarray, downsample: int | None = None) -> tuple[np.ndarray, float]:
         orig_h, orig_w = img_bgr.shape[:2]
@@ -123,7 +136,7 @@ class LayoutDetector:
 
         tensor = (img_pad.astype(np.float32).transpose(2, 0, 1)[None]) / 255.0
 
-        out = self.session.run(None, {self._input_name: tensor})[0]
+        out = self._infer(tensor)
         if self._needs_sigmoid:
             _sigmoid_inplace(out[:, 2:5])
 
@@ -140,7 +153,7 @@ class LayoutDetector:
         pw = (32 - width % 32) % 32
         img_pad = np.pad(img, ((0, ph), (0, pw), (0, 0)), mode="edge") if ph or pw else img
         tensor = img_pad.astype(np.float32).transpose(2, 0, 1)[None] / 255.0
-        out = self.session.run(None, {self._input_name: tensor})[0]
+        out = self._infer(tensor)
         if self._needs_sigmoid:
             _sigmoid_inplace(out[:, 2:5])
         maps = np.ascontiguousarray(out[0, :, :height, :width].transpose(1, 2, 0), dtype=np.float32)

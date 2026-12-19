@@ -80,6 +80,9 @@ class Config:
     
     cpu_mem_arena: bool = field(default_factory=lambda: _env("CPU_MEM_ARENA", True))
     thread_spinning: bool = field(default_factory=lambda: _env("THREAD_SPINNING", False))
+    cpu_arena_shrink: bool = field(default_factory=lambda: _env("CPU_ARENA_SHRINK", False))
+    cpu_arena_keep_mb: int = field(default_factory=lambda: _env("CPU_ARENA_KEEP_MB", 0))
+    gpu_arena_shrink: bool = field(default_factory=lambda: _env("GPU_ARENA_SHRINK", False))
 
     role_classifier: bool = field(default_factory=lambda: _env("ROLE_CLASSIFIER", False))
     role_model:      str  = field(default_factory=lambda: _env("ROLE_MODEL", "role-H5.onnx"))
@@ -134,6 +137,7 @@ class Config:
         _pos_int("max_job_age_hours", self.max_job_age_hours)
         _pos_int("orientation_recheck_chars", self.orientation_recheck_chars)
         _pos_int("contrast_ink", self.contrast_ink, allow_zero=True)
+        _pos_int("cpu_arena_keep_mb", self.cpu_arena_keep_mb, allow_zero=True)
 
         if self.device not in self._ALLOWED_DEVICES:
             errors.append(
